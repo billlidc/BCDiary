@@ -120,7 +120,7 @@ export function DiaryApp() {
   const [bookOpen, setBookOpen] = useState(false);
   const [selectedBookDate, setSelectedBookDate] = useState("");
   const [showBlankDays, setShowBlankDays] = useState(false);
-  const [mobileBookPage, setMobileBookPage] = useState(0);
+  const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<"all" | "me" | string>("all");
   const [exporting, setExporting] = useState<boolean>(false);
@@ -392,6 +392,17 @@ export function DiaryApp() {
     });
   }, [entries, searchQuery, authorFilter, userId, getEntryDisplayName]);
 
+  const characterCount = useMemo(() => {
+    const segmenter = typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+      : null;
+    return filteredEntries.reduce((total, entry) => {
+      const characters = segmenter ? segmenter.segment(entry.content) : entry.content;
+      for (const _ of characters) total += 1;
+      return total;
+    }, 0);
+  }, [filteredEntries]);
+
   const filteredDrafts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (authorFilter !== "all" && authorFilter !== "me") return [];
@@ -414,7 +425,7 @@ export function DiaryApp() {
 
   useEffect(() => {
     if (!bookDates.length) {
-      setSelectedBookDate("");
+      if (!showBlankDays) setSelectedBookDate("");
       return;
     }
     if (!selectedBookDate || (!showBlankDays && !bookDates.includes(selectedBookDate))) {
@@ -439,14 +450,23 @@ export function DiaryApp() {
 
   const bookAuthors = useMemo(() => {
     const ids = Array.from(new Set([
+      ...(userId ? [userId] : []),
       ...Object.keys(profilesById),
-      ...filteredEntries.map((entry) => entry.author_id),
+      ...entries.filter((entry) => !entry.is_draft).map((entry) => entry.author_id),
     ]));
-    const myIndex = ids.indexOf(userId ?? "");
-    if (myIndex > 0) ids.unshift(ids.splice(myIndex, 1)[0]);
     while (ids.length < 2) ids.push(`partner-page-${ids.length}`);
     return ids.slice(0, 2);
-  }, [filteredEntries, profilesById, userId]);
+  }, [entries, profilesById, userId]);
+
+  const activeBookAuthor = mobileBookAuthor && bookAuthors.includes(mobileBookAuthor)
+    ? mobileBookAuthor
+    : bookAuthors[0];
+
+  function jumpToToday() {
+    const today = toLocalDateInputValue(new Date());
+    if (!bookDates.includes(today)) setShowBlankDays(true);
+    setSelectedBookDate(today);
+  }
 
   function shiftBookDate(direction: -1 | 1) {
     if (!selectedBookDate) return;
@@ -555,7 +575,7 @@ export function DiaryApp() {
 
   return (
     <main className="pixel-bg min-h-screen p-5 md:p-10">
-      <section className="max-w-4xl mx-auto diary-layout">
+      <section className="max-w-4xl lg:max-w-6xl mx-auto diary-layout">
         <header className="card diary-topbar p-3 md:p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">
             <div className="avatar-box diary-topbar-avatar">
@@ -705,14 +725,7 @@ export function DiaryApp() {
               <p className="text-sm text-rose-500">Our shared story</p>
               <h2 className="text-xl font-semibold text-zinc-800">The diary</h2>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select className="input" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
-                <option value="all">Both authors</option>
-                <option value="me">My entries</option>
-                {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-              </select>
-              <input className="input" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search memories" aria-label="Search memories" />
-            </div>
+            <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Keyword" aria-label="Search memories by title, text, or author name" />
           </div>
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           {loadingEntries ? <p className="text-zinc-500">Loading memories...</p> : !bookOpen ? (
@@ -727,10 +740,18 @@ export function DiaryApp() {
             <div className="diary-book">
               <div className="diary-toolbar">
                 <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
-                <label className="diary-date-label" aria-label="Choose diary date">
-                  <input className="input" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => setSelectedBookDate(event.target.value)} />
-                </label>
-                <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
+                <div className="diary-date-controls">
+                  <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => setSelectedBookDate(event.target.value)} />
+                  <button className="btn btn-soft" type="button" onClick={jumpToToday}>Today</button>
+                </div>
+                <div className="diary-filter-controls">
+                  <select className="input diary-control" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
+                    <option value="all">Both authors</option>
+                    <option value="me">My entries</option>
+                    {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                  </select>
+                  <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
+                </div>
               </div>
               <div className="diary-spread-heading">
                 <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.indexOf(selectedBookDate) <= 0)}>← Previous</button>
@@ -738,18 +759,19 @@ export function DiaryApp() {
                 <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
               </div>
               <div className="diary-mobile-tabs" role="tablist" aria-label="Diary pages">
-                {bookAuthors.map((authorId, index) => {
-                  const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, filteredEntries);
-                  return <button key={authorId} type="button" role="tab" aria-selected={mobileBookPage === index} className={mobileBookPage === index ? "diary-mobile-tab active" : "diary-mobile-tab"} onClick={() => setMobileBookPage(index)}>{authorName}</button>;
+                {bookAuthors.map((authorId) => {
+                  const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
+                  const isActive = activeBookAuthor === authorId;
+                  return <button key={authorId} type="button" role="tab" aria-selected={isActive} className={isActive ? "diary-mobile-tab active" : "diary-mobile-tab"} onClick={() => setMobileBookAuthor(authorId)}>{authorName}</button>;
                 })}
               </div>
               {searchQuery.trim() ? <p className="px-5 pb-3 text-xs text-zinc-500">{filteredEntries.length} matching {filteredEntries.length === 1 ? "memory" : "memories"} across {bookDates.length} {bookDates.length === 1 ? "date" : "dates"}</p> : null}
               <div className="diary-spread">
-                {bookAuthors.map((authorId, pageIndex) => {
-                  const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, filteredEntries);
+                {bookAuthors.map((authorId) => {
+                  const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
                   const authorAvatar = profilesById[authorId]?.avatar_url;
                   const authorEntries = selectedDateByAuthor.get(authorId) ?? [];
-                  return <article className={`diary-page${mobileBookPage === pageIndex ? " is-mobile-active" : ""}`} key={authorId}>
+                  return <article className={`diary-page${activeBookAuthor === authorId ? " is-mobile-active" : ""}`} key={authorId}>
                     <div className="diary-page-author">
                       <div className="diary-author-identity">
                         <div className="diary-author-avatar">
@@ -776,17 +798,39 @@ export function DiaryApp() {
                           <h4>{entry.title}</h4>
                           <p className="diary-content-text whitespace-pre-wrap">{entry.content}</p>
                         </div>
+                        {entry.author_id === userId ? (
+                          <button className="btn btn-soft mt-2" type="button" onClick={() => startEdit(entry)} aria-label={`Edit ${entry.title}`}>
+                            Edit
+                          </button>
+                        ) : null}
                         {hasBeenEdited(entry) && entry.updated_at ? <p className="mt-2 text-[10px] text-zinc-500">Edited {formatDateTime(entry.updated_at)}</p> : null}
                         {userId ? <EntryInteractions entryId={entry.id} userId={userId} displayName={welcomeName} /> : null}
                       </>}
-                    </div>) : <div className="diary-empty"><span className="diary-empty-flower">✿</span><p>{selectedBookDate ? "No memory on this page yet." : "Choose a date to open this page."}</p>{selectedBookDate ? <button className="btn btn-primary" type="button" onClick={() => openAddMemory(selectedBookDate)}>Write a memory</button> : null}</div>}
+                    </div>) : (
+                      <div className="diary-empty">
+                        <span className="diary-empty-flower">✿</span>
+                        <p>{!selectedBookDate
+                          ? "Choose a date to open this page."
+                          : authorId === userId
+                            ? "You haven’t written a memory for this day yet."
+                            : `${authorName} hasn’t written a memory for this day yet.`}</p>
+                        {selectedBookDate && authorId === userId ? (
+                          <button className="btn btn-primary" type="button" onClick={() => openAddMemory(selectedBookDate)}>
+                            Write a memory
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
                     {authorEntries.length > 0 && authorEntries.every((entry) => entry.author_id === userId) ? <button className="btn btn-primary mt-3" type="button" onClick={() => openAddMemory(selectedBookDate)}>+ Add another memory</button> : null}
                   </article>;
                 })}
               </div>
               <div className="diary-book-footer">
-                <span>{bookDates.length} {bookDates.length === 1 ? "written day" : "written days"}</span>
-                <span className="diary-book-hint">Use the date picker to find any day</span>
+                <span>
+                  {bookDates.length} {bookDates.length === 1 ? "written day" : "written days"},{" "}
+                  {filteredEntries.length} {filteredEntries.length === 1 ? "memory" : "memories"},{" "}
+                  {characterCount.toLocaleString()} {characterCount === 1 ? "character" : "characters"}
+                </span>
                 <button
                   type="button"
                   className="btn btn-soft"
