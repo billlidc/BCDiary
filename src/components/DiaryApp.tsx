@@ -9,6 +9,9 @@ import type { Entry, Profile } from "@/lib/types";
 import { EntryInteractions } from "./EntryInteractions";
 import { LoginScreen } from "./LoginScreen";
 
+const activityMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
+const activityDayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+
 function toLocalDateInputValue(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -121,12 +124,14 @@ export function DiaryApp() {
   const [selectedBookDate, setSelectedBookDate] = useState("");
   const [showBlankDays, setShowBlankDays] = useState(false);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
+  const [activityYear, setActivityYear] = useState(() => new Date().getFullYear());
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<"all" | "me" | string>("all");
   const [exporting, setExporting] = useState<boolean>(false);
   const addMemoryTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editMemoryTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const addMemorySectionRef = useRef<HTMLElement | null>(null);
+  const bookHeadingRef = useRef<HTMLDivElement | null>(null);
   const lastEntryTouchRef = useRef<{ entryId: string; at: number } | null>(null);
 
   const userEmail = session?.user?.email ?? null;
@@ -462,6 +467,55 @@ export function DiaryApp() {
     ? mobileBookAuthor
     : bookAuthors[0];
 
+  // The book puts the signed-in author first. The heatmap always puts Bill first.
+  const activityAuthors = userEmail?.toLowerCase().startsWith("cathy326717@")
+    ? [...bookAuthors].reverse()
+    : bookAuthors;
+  const { authorsByDate, activityYears } = useMemo(() => {
+    const authorsByDate = new Map<string, Set<string>>();
+    const years = new Set([new Date().getFullYear()]);
+    for (const entry of entries) {
+      if (entry.is_draft) continue;
+      const authors = authorsByDate.get(entry.memory_date) ?? new Set<string>();
+      authors.add(entry.author_id);
+      authorsByDate.set(entry.memory_date, authors);
+      years.add(Number(entry.memory_date.slice(0, 4)));
+    }
+    return { authorsByDate, activityYears: [...years].sort((a, b) => b - a) };
+  }, [entries]);
+
+  const activityWeeks = useMemo(() => {
+    const day = new Date(activityYear, 0, 1, 12);
+    day.setDate(day.getDate() - day.getDay());
+    const weeks: (string | null)[][] = [];
+    while (day.getFullYear() <= activityYear) {
+      const week = [];
+      for (let weekday = 0; weekday < 7; weekday += 1) {
+        week.push(day.getFullYear() === activityYear ? toLocalDateInputValue(day) : null);
+        day.setDate(day.getDate() + 1);
+      }
+      weeks.push(week);
+    }
+    return weeks;
+  }, [activityYear]);
+
+  function openActivityDate(date: string, hasOwnMemory: boolean) {
+    if (!hasOwnMemory) {
+      openAddMemory(date);
+      window.requestAnimationFrame(() => addMemorySectionRef.current?.focus());
+      return;
+    }
+    setSearchQuery("");
+    setAuthorFilter("all");
+    setSelectedBookDate(date);
+    setMobileBookAuthor(userId);
+    setBookOpen(true);
+    window.requestAnimationFrame(() => {
+      bookHeadingRef.current?.scrollIntoView({ block: "start" });
+      bookHeadingRef.current?.focus({ preventScroll: true });
+    });
+  }
+
   function jumpToToday() {
     const today = toLocalDateInputValue(new Date());
     if (!bookDates.includes(today)) setShowBlankDays(true);
@@ -609,7 +663,7 @@ export function DiaryApp() {
         </header>
 
         {showAddMemory ? (
-          <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
+          <section id="diary-add-memory" ref={addMemorySectionRef} tabIndex={-1} className="diary-add-panel card p-5 md:p-6 mt-5">
             <h2 className="text-lg font-medium text-zinc-800">
               Add a new memory
             </h2>
@@ -753,7 +807,7 @@ export function DiaryApp() {
                   <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
                 </div>
               </div>
-              <div className="diary-spread-heading">
+              <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
                 <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.indexOf(selectedBookDate) <= 0)}>← Previous</button>
                 <div><p className="diary-date-kicker">A day in our story</p><h3>{selectedBookDate ? formatPrettyDate(selectedBookDate, true) : "Choose a date"}</h3></div>
                 <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
@@ -838,6 +892,43 @@ export function DiaryApp() {
                   disabled={loadingEntries || filteredEntries.length === 0 || exporting}
                 >
                   {exporting ? "Exporting..." : "Export Markdown"}
+          {!loadingEntries && (
+            <section className="diary-activity" aria-labelledby="diary-activity-title">
+              <div className="diary-activity-header">
+                <h3 id="diary-activity-title">Writing activity</h3>
+                <select className="input diary-control" aria-label="Activity year" value={activityYear} onChange={(event) => setActivityYear(Number(event.target.value))}>
+                  {activityYears.map((year) => <option key={year}>{year}</option>)}
+                </select>
+              </div>
+              <div className="diary-activity-scroll">
+                <div className="diary-activity-grid">
+                  {activityWeeks.map((week, index) => {
+                    const firstOfMonth = week.find((date) => date?.endsWith("-01"));
+                    return <div className="diary-activity-week" key={index}>
+                      <span className="diary-activity-month">{firstOfMonth && activityMonthFormat.format(parseDateOnlyAsLocal(firstOfMonth))}</span>
+                      {week.map((date, weekday) => {
+                        if (!date) return <span key={weekday} />;
+                        const authors = authorsByDate.get(date);
+                        const who = authors?.size === 2 ? "both" : authors?.has(activityAuthors[0]) ? "first" : authors?.has(activityAuthors[1]) ? "second" : "none";
+                        const hasOwnMemory = Boolean(userId && authors?.has(userId));
+                        const names = authors ? [...authors].map((id) => authorDisplayName(id, userId, welcomeName, profilesById, entries)).join(" and ") : "No memories";
+                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${names}. ${hasOwnMemory ? "Read memories" : "Write a memory"}`;
+                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-add-memory"} className="diary-activity-day" data-authors={who} aria-label={label} title={label} onClick={(event) => {
+                          event.preventDefault();
+                          openActivityDate(date, hasOwnMemory);
+                        }} />;
+                      })}
+                    </div>;
+                  })}
+                </div>
+              </div>
+              <div className="diary-activity-legend">
+                <span><i data-authors="none" /> Neither</span>
+                {activityAuthors.map((id, index) => <span key={id}><i data-authors={index === 0 ? "first" : "second"} /> {authorDisplayName(id, userId, welcomeName, profilesById, entries)}</span>)}
+                <span><i data-authors="both" /> Both</span>
+              </div>
+            </section>
+          )}
                 </button>
               </div>
             </div>
