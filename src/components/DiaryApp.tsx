@@ -132,6 +132,7 @@ export function DiaryApp() {
   const editMemoryTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const addMemorySectionRef = useRef<HTMLElement | null>(null);
   const bookHeadingRef = useRef<HTMLDivElement | null>(null);
+  const writeMemoryButtonRef = useRef<HTMLButtonElement | null>(null);
   const lastEntryTouchRef = useRef<{ entryId: string; at: number } | null>(null);
 
   const userEmail = session?.user?.email ?? null;
@@ -499,20 +500,18 @@ export function DiaryApp() {
     return weeks;
   }, [activityYear]);
 
-  function openActivityDate(date: string, hasOwnMemory: boolean) {
-    if (!hasOwnMemory) {
-      openAddMemory(date);
-      window.requestAnimationFrame(() => addMemorySectionRef.current?.focus());
-      return;
-    }
+  function openActivityDate(date: string, hasOwnMemory: boolean, fromKeyboard: boolean) {
     setSearchQuery("");
     setAuthorFilter("all");
+    if (!authorsByDate.has(date)) setShowBlankDays(true);
     setSelectedBookDate(date);
     setMobileBookAuthor(userId);
     setBookOpen(true);
     window.requestAnimationFrame(() => {
-      bookHeadingRef.current?.scrollIntoView({ block: "start" });
-      bookHeadingRef.current?.focus({ preventScroll: true });
+      const writeButton = hasOwnMemory ? null : writeMemoryButtonRef.current;
+      const target = writeButton ?? bookHeadingRef.current;
+      target?.scrollIntoView({ block: writeButton ? "center" : "start" });
+      if (!writeButton || fromKeyboard) target?.focus({ preventScroll: true });
     });
   }
 
@@ -663,7 +662,7 @@ export function DiaryApp() {
         </header>
 
         {showAddMemory ? (
-          <section id="diary-add-memory" ref={addMemorySectionRef} tabIndex={-1} className="diary-add-panel card p-5 md:p-6 mt-5">
+          <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
             <h2 className="text-lg font-medium text-zinc-800">
               Add a new memory
             </h2>
@@ -869,7 +868,7 @@ export function DiaryApp() {
                             ? "You haven’t written a memory for this day yet."
                             : `${authorName} hasn’t written a memory for this day yet.`}</p>
                         {selectedBookDate && authorId === userId ? (
-                          <button className="btn btn-primary" type="button" onClick={() => openAddMemory(selectedBookDate)}>
+                          <button id="diary-write-memory" ref={writeMemoryButtonRef} className="btn btn-primary" type="button" onClick={() => openAddMemory(selectedBookDate)}>
                             Write a memory
                           </button>
                         ) : null}
@@ -916,10 +915,10 @@ export function DiaryApp() {
                         const who = authors?.size === 2 ? "both" : authors?.has(activityAuthors[0]) ? "first" : authors?.has(activityAuthors[1]) ? "second" : "none";
                         const hasOwnMemory = Boolean(userId && authors?.has(userId));
                         const names = authors ? [...authors].map((id) => authorDisplayName(id, userId, welcomeName, profilesById, entries)).join(" and ") : "No memories";
-                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${names}. ${hasOwnMemory ? "Read memories" : "Write a memory"}`;
-                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-add-memory"} className="diary-activity-day" data-authors={who} aria-label={label} title={label} onClick={(event) => {
+                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${names}. ${hasOwnMemory ? "Read memories" : "Open diary page"}`;
+                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-write-memory"} className="diary-activity-day" data-authors={who} aria-label={label} title={label} onClick={(event) => {
                           event.preventDefault();
-                          openActivityDate(date, hasOwnMemory);
+                          openActivityDate(date, hasOwnMemory, event.detail === 0);
                         }} />;
                       })}
                     </div>;
