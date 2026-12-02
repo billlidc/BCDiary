@@ -45,6 +45,16 @@ function hasBeenEdited(entry: Entry): boolean {
   );
 }
 
+function highlightSearchMatches(text: string, pattern: RegExp | null) {
+  if (!pattern) return text;
+  const parts = text.split(pattern);
+  if (parts.length === 1) return text;
+
+  return parts.map((part, index) => index % 2 === 0
+    ? part
+    : <mark className="diary-search-match" key={index}>{part}</mark>);
+}
+
 function formatDateTime(value: string): string {
   return new Date(value).toLocaleString(undefined, {
     month: "short",
@@ -68,6 +78,17 @@ function initialsFromName(name: string): string {
     .slice(0, 2);
   if (words.length === 0) return "?";
   return words.map((word) => word[0]?.toUpperCase() ?? "").join("");
+}
+
+function DiaryAuthorAvatar({ name, url }: { name: string; url?: string | null }) {
+  return (
+    <span className="diary-author-avatar" aria-hidden="true">
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" />
+      ) : initialsFromName(name)}
+    </span>
+  );
 }
 
 function downloadTextFile(filename: string, content: string, mimeType: string): void {
@@ -378,8 +399,19 @@ export function DiaryApp() {
     return Array.from(byId.entries()).map(([id, name]) => ({ id, name }));
   }, [entries, getEntryDisplayName]);
 
+  const searchKeyword = searchQuery.trim();
+  const searchPattern = useMemo(() => {
+    if (!searchKeyword) return null;
+    const literal = searchKeyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(${literal})`, "iu");
+  }, [searchKeyword]);
+
+  const matchesSearch = useCallback((entry: Entry) => (
+    !searchPattern || searchPattern.test(entry.title) ||
+    searchPattern.test(entry.content) || searchPattern.test(getEntryDisplayName(entry))
+  ), [searchPattern, getEntryDisplayName]);
+
   const filteredEntries = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
     return entries.filter((entry) => {
       if (entry.is_draft) return false;
       const matchesAuthor =
@@ -388,15 +420,9 @@ export function DiaryApp() {
           : authorFilter === "me"
             ? entry.author_id === userId
             : entry.author_id === authorFilter;
-      if (!matchesAuthor) return false;
-      if (!query) return true;
-      return (
-        entry.title.toLowerCase().includes(query) ||
-        entry.content.toLowerCase().includes(query) ||
-        getEntryDisplayName(entry).toLowerCase().includes(query)
-      );
+      return matchesAuthor && matchesSearch(entry);
     });
-  }, [entries, searchQuery, authorFilter, userId, getEntryDisplayName]);
+  }, [entries, authorFilter, userId, matchesSearch]);
 
   const characterCount = useMemo(() => {
     const segmenter = typeof Intl.Segmenter === "function"
@@ -410,19 +436,9 @@ export function DiaryApp() {
   }, [filteredEntries]);
 
   const filteredDrafts = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
     if (authorFilter !== "all" && authorFilter !== "me") return [];
-    return entries.filter((entry) => {
-      if (!entry.is_draft) return false;
-      if (entry.author_id !== userId) return false;
-      if (!query) return true;
-      return (
-        entry.title.toLowerCase().includes(query) ||
-        entry.content.toLowerCase().includes(query) ||
-        getEntryDisplayName(entry).toLowerCase().includes(query)
-      );
-    });
-  }, [entries, searchQuery, authorFilter, userId, getEntryDisplayName]);
+    return entries.filter((entry) => entry.is_draft && entry.author_id === userId && matchesSearch(entry));
+  }, [entries, authorFilter, userId, matchesSearch]);
 
   const bookDates = useMemo(() => {
     const dates = Array.from(new Set(filteredEntries.map((entry) => entry.memory_date))).sort();
@@ -468,10 +484,11 @@ export function DiaryApp() {
     ? mobileBookAuthor
     : bookAuthors[0];
 
-  // The book puts the signed-in author first. The heatmap always puts Bill first.
-  const activityAuthors = userEmail?.toLowerCase().startsWith("cathy326717@")
+  // The phone tabs start with the signed-in author. The spread and heatmap start with Bill.
+  const authorsInSpreadOrder = userEmail?.toLowerCase().startsWith("cathy326717@")
     ? [...bookAuthors].reverse()
     : bookAuthors;
+  const [, cathyId] = authorsInSpreadOrder;
   const { authorsByDate, activityYears } = useMemo(() => {
     const authorsByDate = new Map<string, Set<string>>();
     const years = new Set([new Date().getFullYear()]);
@@ -566,7 +583,7 @@ export function DiaryApp() {
       lines.push(`Exported at: ${new Date().toLocaleString()}`);
       lines.push(`Entries: ${filteredEntries.length}`);
       lines.push("");
-      if (searchQuery.trim()) lines.push(`Search filter: ${searchQuery.trim()}`);
+      if (searchKeyword) lines.push(`Search filter: ${searchKeyword}`);
       if (authorFilter !== "all") {
         const authorName =
           authorFilter === "me"
@@ -575,7 +592,7 @@ export function DiaryApp() {
               "Selected author";
         lines.push(`Author filter: ${authorName}`);
       }
-      if (searchQuery.trim() || authorFilter !== "all") lines.push("");
+      if (searchKeyword || authorFilter !== "all") lines.push("");
 
       for (const entry of filteredEntries) {
         lines.push(`## ${entry.title}`);
@@ -744,10 +761,10 @@ export function DiaryApp() {
                     Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
                   </p>
                   <h3 className="mt-1 text-base font-medium text-zinc-800">
-                    {entry.title}
+                    {highlightSearchMatches(entry.title, searchPattern)}
                   </h3>
                   <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
-                    {entry.content}
+                    {highlightSearchMatches(entry.content, searchPattern)}
                   </p>
                   <div className="mt-3 flex gap-2">
                     <button
@@ -773,37 +790,34 @@ export function DiaryApp() {
         ) : null}
 
         <section className="diary-book-section mt-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-sm text-rose-500">Our shared story</p>
-              <h2 className="text-xl font-semibold text-zinc-800">The diary</h2>
-            </div>
-            <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Keyword" aria-label="Search memories by title, text, or author name" />
-          </div>
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           {loadingEntries ? <p className="text-zinc-500">Loading memories...</p> : !bookOpen ? (
             <button type="button" className="diary-cover" onClick={() => setBookOpen(true)} aria-label="Open the diary">
-              <span className="diary-cover-kicker">A little book of</span>
-              <span className="diary-cover-title">Our Days<br />Together</span>
-              <span className="diary-cover-mark">✿</span>
-              <span className="diary-cover-note">A shared book for two</span>
+              <span className="diary-cover-title" lang="zh-CN">姐姐和小狗的日记</span>
+              <span className="diary-cover-illustration" aria-hidden="true" />
+              <span className="diary-cover-note" lang="zh-CN">始于 <time dateTime="2024-10-09">2024/10/09</time></span>
               <span className="diary-cover-open">Open the diary <span aria-hidden="true">→</span></span>
             </button>
           ) : (
             <div className="diary-book">
               <div className="diary-toolbar">
-                <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
-                <div className="diary-date-controls">
-                  <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => setSelectedBookDate(event.target.value)} />
-                  <button className="btn btn-soft" type="button" onClick={jumpToToday}>Today</button>
+                <div className="diary-toolbar-row">
+                  <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
+                  <div className="diary-date-controls">
+                    <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => setSelectedBookDate(event.target.value)} />
+                    <button className="btn btn-soft" type="button" onClick={jumpToToday}>Today</button>
+                  </div>
                 </div>
-                <div className="diary-filter-controls">
-                  <select className="input diary-control" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
-                    <option value="all">Both authors</option>
-                    <option value="me">My entries</option>
-                    {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-                  </select>
-                  <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
+                <div className="diary-toolbar-row diary-toolbar-filters">
+                  <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search any word" aria-label="Search memories by title, text, or author name" />
+                  <div className="diary-filter-controls">
+                    <select className="input diary-control diary-author-filter" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
+                      <option value="all">Both authors</option>
+                      <option value="me">My entries</option>
+                      {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                    </select>
+                    <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
+                  </div>
                 </div>
               </div>
               <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
@@ -815,26 +829,23 @@ export function DiaryApp() {
                 {bookAuthors.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
                   const isActive = activeBookAuthor === authorId;
-                  return <button key={authorId} type="button" role="tab" aria-selected={isActive} className={isActive ? "diary-mobile-tab active" : "diary-mobile-tab"} onClick={() => setMobileBookAuthor(authorId)}>{authorName}</button>;
+                  return (
+                    <button key={authorId} type="button" role="tab" aria-selected={isActive} className={isActive ? "diary-mobile-tab active" : "diary-mobile-tab"} onClick={() => setMobileBookAuthor(authorId)}>
+                      <DiaryAuthorAvatar name={authorName} url={profilesById[authorId]?.avatar_url} />
+                      <span>{authorName}</span>
+                    </button>
+                  );
                 })}
               </div>
-              {searchQuery.trim() ? <p className="px-5 pb-3 text-xs text-zinc-500">{filteredEntries.length} matching {filteredEntries.length === 1 ? "memory" : "memories"} across {bookDates.length} {bookDates.length === 1 ? "date" : "dates"}</p> : null}
+              {searchKeyword ? <p className="px-5 pb-3 text-xs text-zinc-500">{filteredEntries.length} matching {filteredEntries.length === 1 ? "memory" : "memories"} across {bookDates.length} {bookDates.length === 1 ? "date" : "dates"}</p> : null}
               <div className="diary-spread">
-                {bookAuthors.map((authorId) => {
+                {authorsInSpreadOrder.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
-                  const authorAvatar = profilesById[authorId]?.avatar_url;
                   const authorEntries = selectedDateByAuthor.get(authorId) ?? [];
                   return <article className={`diary-page${activeBookAuthor === authorId ? " is-mobile-active" : ""}`} key={authorId}>
                     <div className="diary-page-author">
-                      <div className="diary-author-identity">
-                        <div className="diary-author-avatar">
-                          {authorAvatar ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={authorAvatar} alt={`${authorName} profile`} />
-                          ) : <span>{initialsFromName(authorName)}</span>}
-                        </div>
-                        <span className="diary-author-name">{authorName}</span>
-                      </div>
+                      <DiaryAuthorAvatar name={authorName} url={profilesById[authorId]?.avatar_url} />
+                      <span className="diary-author-name">{authorName}</span>
                     </div>
                     {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" key={entry.id}>
                       {editingEntryId === entry.id ? <form className="space-y-3" onSubmit={(event) => saveEdit(event, entry.id)}>
@@ -848,16 +859,24 @@ export function DiaryApp() {
                           onDoubleClick={entry.author_id === userId ? () => startEdit(entry) : undefined}
                           onTouchEnd={(event) => handleEntryTouchEnd(event, entry)}
                         >
-                          <h4>{entry.title}</h4>
-                          <p className="diary-content-text whitespace-pre-wrap">{entry.content}</p>
+                          <h4>{highlightSearchMatches(entry.title, searchPattern)}</h4>
+                          <p className="diary-content-text whitespace-pre-wrap">{highlightSearchMatches(entry.content, searchPattern)}</p>
                         </div>
-                        {entry.author_id === userId ? (
-                          <button className="btn btn-soft mt-2" type="button" onClick={() => startEdit(entry)} aria-label={`Edit ${entry.title}`}>
-                            Edit
-                          </button>
+                        {entry.updated_at && hasBeenEdited(entry) ? (
+                          <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>
                         ) : null}
-                        {hasBeenEdited(entry) && entry.updated_at ? <p className="mt-2 text-[10px] text-zinc-500">Edited {formatDateTime(entry.updated_at)}</p> : null}
-                        {userId ? <EntryInteractions entryId={entry.id} userId={userId} displayName={welcomeName} /> : null}
+                        {userId ? (
+                          <EntryInteractions
+                            entryId={entry.id}
+                            userId={userId}
+                            displayName={welcomeName}
+                            editAction={entry.author_id === userId ? (
+                              <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} aria-label={`Edit ${entry.title}`}>
+                                Edit
+                              </button>
+                            ) : null}
+                          />
+                        ) : null}
                       </>}
                     </div>) : (
                       <div className="diary-empty">
@@ -912,7 +931,7 @@ export function DiaryApp() {
                       {week.map((date, weekday) => {
                         if (!date) return <span key={weekday} />;
                         const authors = authorsByDate.get(date);
-                        const who = authors?.size === 2 ? "both" : authors?.has(activityAuthors[0]) ? "first" : authors?.has(activityAuthors[1]) ? "second" : "none";
+                        const who = authors?.size === 2 ? "both" : authors?.has(authorsInSpreadOrder[0]) ? "first" : authors?.has(cathyId) ? "second" : "none";
                         const hasOwnMemory = Boolean(userId && authors?.has(userId));
                         const names = authors ? [...authors].map((id) => authorDisplayName(id, userId, welcomeName, profilesById, entries)).join(" and ") : "No memories";
                         const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${names}. ${hasOwnMemory ? "Read memories" : "Open diary page"}`;
@@ -927,7 +946,7 @@ export function DiaryApp() {
               </div>
               <div className="diary-activity-legend">
                 <span><i data-authors="none" /> Neither</span>
-                {activityAuthors.map((id, index) => <span key={id}><i data-authors={index === 0 ? "first" : "second"} /> {authorDisplayName(id, userId, welcomeName, profilesById, entries)}</span>)}
+                {authorsInSpreadOrder.map((id, index) => <span key={id}><i data-authors={index === 0 ? "first" : "second"} /> {authorDisplayName(id, userId, welcomeName, profilesById, entries)}</span>)}
                 <span><i data-authors="both" /> Both</span>
               </div>
             </section>

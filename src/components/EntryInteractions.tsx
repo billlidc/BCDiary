@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import type { Comment } from "@/lib/types";
 
@@ -8,6 +9,7 @@ type EntryInteractionsProps = {
   entryId: string;
   userId: string;
   displayName: string;
+  editAction?: ReactNode;
 };
 
 function formatCommentTime(value: string): string {
@@ -23,11 +25,13 @@ export function EntryInteractions({
   entryId,
   userId,
   displayName,
+  editAction,
 }: EntryInteractionsProps) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentInput, setCommentInput] = useState("");
   const [showComments, setShowComments] = useState(false);
   const [savingComment, setSavingComment] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
 
   const loadComments = useCallback(async () => {
     const { data } = await supabase
@@ -48,47 +52,58 @@ export function EntryInteractions({
 
     try {
       setSavingComment(true);
+      setCommentError(null);
       const { error } = await supabase.from("comments").insert({
         entry_id: entryId,
         user_id: userId,
         author_name: displayName,
         content: commentInput.trim(),
       });
-      if (error) throw error;
+      if (error) {
+        setCommentError(error.message);
+        return;
+      }
       setCommentInput("");
       await loadComments();
+    } catch {
+      setCommentError("Unable to send the note.");
     } finally {
       setSavingComment(false);
     }
   }
 
+  const commentsLabel = showComments ? "Hide comments" : "Show comments";
+
   return (
-    <div className="mt-4 space-y-3">
-      <button
-        type="button"
-        className="btn btn-soft"
-        onClick={() => setShowComments((current) => !current)}
-      >
-        {showComments ? "Hide comments" : "Comments"}{" "}
-        {comments.length > 0 ? `(${comments.length})` : ""}
-      </button>
+    <div className="mt-3 space-y-3">
+      <div className="diary-entry-actions">
+        {editAction}
+        <button
+          type="button"
+          className="btn btn-soft diary-comments-toggle"
+          aria-expanded={showComments}
+          aria-label={comments.length ? `${commentsLabel} (${comments.length})` : commentsLabel}
+          title={commentsLabel}
+          onClick={() => setShowComments((current) => !current)}
+        >
+          <span className="diary-message-icon" aria-hidden="true" />
+          {comments.length > 0 ? <span aria-hidden="true">{comments.length}</span> : null}
+        </button>
+      </div>
 
       {showComments ? (
         <div className="space-y-3">
           {comments.length > 0 ? (
             <ul className="space-y-2">
               {comments.map((comment) => (
-                <li
-                  key={comment.id}
-                  className="diary-content-text text-sm text-zinc-700"
-                >
-                  <span className="font-semibold text-zinc-800">
+                <li key={comment.id}>
+                  <span className="diary-author-name">
                     {comment.author_name}
                   </span>{" "}
-                  <span className="text-[10px] text-zinc-400">
+                  <time className="diary-timestamp" dateTime={comment.created_at}>
                     {formatCommentTime(comment.created_at)}
-                  </span>
-                  <p className="mt-1 whitespace-pre-wrap">{comment.content}</p>
+                  </time>
+                  <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
                 </li>
               ))}
             </ul>
@@ -98,12 +113,13 @@ export function EntryInteractions({
             </p>
           )}
 
-          <form onSubmit={addComment} className="flex gap-2">
+          <form onSubmit={addComment} className="diary-note-form">
             <input
-              className="input diary-content-text flex-1"
+              className="input diary-control diary-note-input"
               value={commentInput}
               onChange={(event) => setCommentInput(event.target.value)}
               placeholder="Leave a note..."
+              aria-label="Leave a note"
               required
             />
             <button
@@ -114,6 +130,7 @@ export function EntryInteractions({
               {savingComment ? "..." : "Send"}
             </button>
           </form>
+          {commentError ? <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p> : null}
         </div>
       ) : null}
     </div>
