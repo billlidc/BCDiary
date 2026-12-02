@@ -307,8 +307,9 @@ h1, h2, h3, h4, .diary-cover-title {
 .diary-photo-strip { display: flex; gap: .6rem; padding: .3rem .65rem .65rem; overflow-x: auto; overscroll-behavior-inline: contain; }
 .diary-photo-strip > li { position: relative; flex: 0 0 auto; width: 92px; height: 80px; }
 .diary-photo-tile { display: block; width: 100%; height: 100%; cursor: zoom-in; }
-.diary-photo-image, .diary-photo-previews img { display: grid; width: 100%; height: 100%; place-items: center; overflow: hidden; border-radius: 5px; background: #e9dfd1; color: #615344; font: 400 .75rem var(--content-font); }
-.diary-photo-image img, .diary-photo-previews img { width: 100%; height: 100%; object-fit: cover; }
+.diary-photo-image, .diary-photo-previews img { width: 100%; height: 100%; overflow: hidden; border-radius: 5px; background: #e9dfd1; }
+.diary-photo-image { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; color: #615344; font: 400 .75rem var(--content-font); }
+.diary-photo-image img, .diary-photo-previews img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .diary-photo-picker { min-width: 0; }
 .diary-photo-picker-label { display: inline-flex; align-items: center; cursor: pointer; }
 .diary-photo-picker-label:focus-within { outline: 2px solid var(--pixel-accent-dark); outline-offset: 2px; }
@@ -321,7 +322,6 @@ h1, h2, h3, h4, .diary-cover-title {
 .diary-photo-viewer::backdrop { background: #211b25d9; }
 .diary-photo-viewer-content { display: grid; justify-items: end; gap: .65rem; }
 .diary-photo-stage { width: 100%; height: min(68dvh, 620px); }
-.diary-photo-stage .diary-photo-image img { object-fit: contain; }
 .diary-photo-navigation { display: flex; align-items: center; justify-content: center; gap: 1rem; width: 100%; font: 400 .75rem var(--ui-font); }
 .diary-add-memory-textarea { min-height: 160px; }
 .diary-empty { min-height: 260px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .75rem; text-align: center; color: #948470; font: 400 1rem/1.7 var(--content-font); }
