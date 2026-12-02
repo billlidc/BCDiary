@@ -634,6 +634,9 @@ export function DiaryApp() {
     }
     return { authorsByDate, activityYears: [...years].sort((a, b) => b - a) };
   }, [entries]);
+  const activityYearIndex = activityYears.indexOf(activityYear);
+  const olderActivityYear = activityYears[activityYearIndex + 1];
+  const newerActivityYear = activityYears[activityYearIndex - 1];
 
   const activityWeeks = useMemo(() => {
     const day = new Date(activityYear, 0, 1, 12);
@@ -1067,9 +1070,29 @@ export function DiaryApp() {
             <section className="diary-activity" aria-labelledby="diary-activity-title">
               <div className="diary-activity-header">
                 <h3 id="diary-activity-title">Writing activity</h3>
-                <select className="input diary-control" aria-label="Activity year" value={activityYear} onChange={(event) => setActivityYear(Number(event.target.value))}>
-                  {activityYears.map((year) => <option key={year}>{year}</option>)}
-                </select>
+                <div className="diary-activity-year-controls" role="group" aria-label="Choose activity year">
+                  <button
+                    type="button"
+                    className="btn btn-soft diary-activity-year-button"
+                    aria-label={olderActivityYear ? `Show ${olderActivityYear} activity` : "No older activity"}
+                    title={olderActivityYear ? `Older year: ${olderActivityYear}` : "No older activity"}
+                    onClick={() => olderActivityYear && setActivityYear(olderActivityYear)}
+                    disabled={!olderActivityYear}
+                  >
+                    ‹
+                  </button>
+                  <strong className="diary-activity-year" aria-live="polite">{activityYear}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-soft diary-activity-year-button"
+                    aria-label={newerActivityYear ? `Show ${newerActivityYear} activity` : "No newer activity"}
+                    title={newerActivityYear ? `Newer year: ${newerActivityYear}` : "No newer activity"}
+                    onClick={() => newerActivityYear && setActivityYear(newerActivityYear)}
+                    disabled={!newerActivityYear}
+                  >
+                    ›
+                  </button>
+                </div>
               </div>
               <div className="diary-activity-scroll">
                 <div className="diary-activity-grid">
