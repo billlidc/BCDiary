@@ -892,6 +892,10 @@ export function DiaryApp() {
                   disabled={loadingEntries || filteredEntries.length === 0 || exporting}
                 >
                   {exporting ? "Exporting..." : "Export Markdown"}
+                </button>
+              </div>
+            </div>
+          )}
           {!loadingEntries && (
             <section className="diary-activity" aria-labelledby="diary-activity-title">
               <div className="diary-activity-header">
@@ -928,10 +932,6 @@ export function DiaryApp() {
                 <span><i data-authors="both" /> Both</span>
               </div>
             </section>
-          )}
-                </button>
-              </div>
-            </div>
           )}
         </section>
       </section>
