@@ -138,11 +138,13 @@ export function DiaryApp() {
   const [loadingEntries, setLoadingEntries] = useState(true);
   const [savingEntry, setSavingEntry] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [draftActionLoading, setDraftActionLoading] = useState<string | null>(null);
   const [addPhotoFiles, setAddPhotoFiles] = useState<File[]>([]);
   const [editPhotoFiles, setEditPhotoFiles] = useState<File[]>([]);
   const [retainedPhotoPaths, setRetainedPhotoPaths] = useState<string[]>([]);
   const [addSaveError, setAddSaveError] = useState<string | null>(null);
   const [editSaveError, setEditSaveError] = useState<string | null>(null);
+  const [draftActionError, setDraftActionError] = useState<string | null>(null);
   const originalPhotoEdit = useRef<{ paths: string[]; updatedAt?: string }>({ paths: [] });
   const [error, setError] = useState<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -361,6 +363,8 @@ export function DiaryApp() {
     if (!session?.user?.id || savingEdit) return;
     try {
       setSavingEdit(true);
+      setDraftActionLoading(`publish:${entryId}`);
+      setDraftActionError(null);
       setError(null);
       const { error: publishError } = await supabase
         .from("entries")
@@ -372,8 +376,71 @@ export function DiaryApp() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Unable to publish draft.";
-      setError(message);
+      setDraftActionError(message);
     } finally {
+      setDraftActionLoading(null);
+      setSavingEdit(false);
+    }
+  }
+
+  async function publishAllDrafts() {
+    if (!session?.user?.id || savingEdit || editingEntryId || !filteredDrafts.length) return;
+    const count = filteredDrafts.length;
+    if (!window.confirm(`Publish all ${count} shown ${count === 1 ? "draft" : "drafts"}? They will be visible to both diary authors.`)) return;
+
+    try {
+      setSavingEdit(true);
+      setDraftActionLoading("publish-all");
+      setDraftActionError(null);
+      const { data: publishedEntries, error: publishError } = await supabase
+        .from("entries")
+        .update({ is_draft: false })
+        .in("id", filteredDrafts.map((entry) => entry.id))
+        .eq("author_id", session.user.id)
+        .eq("is_draft", true)
+        .select("id");
+      if (publishError) throw publishError;
+
+      await loadEntries();
+      if ((publishedEntries?.length ?? 0) !== count) {
+        setDraftActionError(`Published ${publishedEntries?.length ?? 0} of ${count} shown drafts. Refresh the list and check the remaining drafts.`);
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Unable to publish all drafts.";
+      setDraftActionError(message);
+    } finally {
+      setDraftActionLoading(null);
+      setSavingEdit(false);
+    }
+  }
+
+  async function deleteDraft(entry: Entry) {
+    if (!session?.user?.id || savingEdit) return;
+    if (!window.confirm(`Delete “${entry.title}” permanently? This cannot be undone.`)) return;
+
+    try {
+      setSavingEdit(true);
+      setDraftActionLoading(`delete:${entry.id}`);
+      setDraftActionError(null);
+      const { data: deletedEntries, error: deleteError } = await supabase
+        .from("entries")
+        .delete()
+        .eq("id", entry.id)
+        .eq("author_id", session.user.id)
+        .eq("is_draft", true)
+        .select("id");
+      if (deleteError) throw deleteError;
+      if (!deletedEntries?.length) throw new Error("This draft is no longer available. Refresh the list and try again.");
+
+      await removeUnusedPhotos(entry.photo_paths ?? []);
+      await loadEntries();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Unable to delete draft.";
+      setDraftActionError(message);
+    } finally {
+      setDraftActionLoading(null);
       setSavingEdit(false);
     }
   }
@@ -814,41 +881,63 @@ export function DiaryApp() {
           </section>
         ) : null}
 
-        {filteredDrafts.length > 0 ? (
+        {authorFilter === "all" || authorFilter === "me" ? (
           <section className="diary-drafts-panel card p-5 md:p-6 mt-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-medium text-zinc-800">My drafts</h2>
-              <p className="text-[10px] text-zinc-500">
-                Private to your account until published
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-medium text-zinc-800">My drafts</h2>
+                <p className="text-[10px] text-zinc-500">
+                  Private to your account until published
+                </p>
+              </div>
+              {filteredDrafts.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={publishAllDrafts}
+                  disabled={savingEdit || Boolean(editingEntryId)}
+                >
+                  {draftActionLoading === "publish-all" ? "Publishing..." : `Publish all shown (${filteredDrafts.length})`}
+                </button>
+              ) : null}
             </div>
-            <ul className="mt-4 space-y-3">
-              {filteredDrafts.map((entry) => (
-                <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
-                  <p className="text-xs uppercase tracking-wide text-amber-600">
-                    Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
-                  </p>
-                  {editingEntryId === entry.id ? renderEditForm(entry) : (
-                    <>
-                      <h3 className="mt-1 text-base font-medium text-zinc-800">
-                        {highlightSearchMatches(entry.title, searchPattern)}
-                      </h3>
-                      <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
-                        {highlightSearchMatches(entry.content, searchPattern)}
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
-                          Edit draft
-                        </button>
-                        <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
-                          {savingEdit ? "Publishing..." : "Publish now"}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
+            {draftActionError ? <p className="mt-3 text-sm text-rose-700" role="alert">{draftActionError}</p> : null}
+            {filteredDrafts.length ? (
+              <ul className="mt-4 space-y-3">
+                {filteredDrafts.map((entry) => (
+                  <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
+                    <p className="text-xs uppercase tracking-wide text-amber-600">
+                      Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
+                    </p>
+                    {editingEntryId === entry.id ? renderEditForm(entry) : (
+                      <>
+                        <h3 className="mt-1 text-base font-medium text-zinc-800">
+                          {highlightSearchMatches(entry.title, searchPattern)}
+                        </h3>
+                        <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
+                          {highlightSearchMatches(entry.content, searchPattern)}
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
+                            Edit draft
+                          </button>
+                          <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
+                            {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
+                          </button>
+                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteDraft(entry)} disabled={savingEdit}>
+                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-sm text-zinc-500">
+                {searchKeyword ? "No drafts match your search." : "No drafts yet. Save an entry as a draft to keep it private until you’re ready to publish."}
+              </p>
+            )}
           </section>
         ) : null}
 
