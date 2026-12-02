@@ -8,6 +8,7 @@ export type Entry = {
   updated_at?: string;
   author_id: string;
   author_name: string;
+  photo_paths?: string[];
 };
 
 export type Profile = {

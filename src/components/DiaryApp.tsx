@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, TouchEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
+import { removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryPhotos";
 import { supabase } from "@/lib/supabaseClient";
 import type { Entry, Profile } from "@/lib/types";
 import { EntryInteractions } from "./EntryInteractions";
+import { DiaryPhotoGallery, DiaryPhotoPicker } from "./DiaryPhotos";
 import { LoginScreen } from "./LoginScreen";
 
 const activityMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
@@ -136,6 +138,12 @@ export function DiaryApp() {
   const [loadingEntries, setLoadingEntries] = useState(true);
   const [savingEntry, setSavingEntry] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [addPhotoFiles, setAddPhotoFiles] = useState<File[]>([]);
+  const [editPhotoFiles, setEditPhotoFiles] = useState<File[]>([]);
+  const [retainedPhotoPaths, setRetainedPhotoPaths] = useState<string[]>([]);
+  const [addSaveError, setAddSaveError] = useState<string | null>(null);
+  const [editSaveError, setEditSaveError] = useState<string | null>(null);
+  const originalPhotoEdit = useRef<{ paths: string[]; updatedAt?: string }>({ paths: [] });
   const [error, setError] = useState<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -212,13 +220,15 @@ export function DiaryApp() {
 
   async function addMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session?.user?.id) return;
+    if (!session?.user?.id || savingEntry) return;
     const action = getSubmitAction(event);
     if (!title.trim() || !content.trim()) return;
 
+    let uploaded: string[] = [];
     try {
       setSavingEntry(true);
-      setError(null);
+      setAddSaveError(null);
+      uploaded = await uploadDiaryPhotos(addPhotoFiles, session.user.id);
 
       const { error: insertError } = await supabase.from("entries").insert({
         title: title.trim(),
@@ -227,19 +237,23 @@ export function DiaryApp() {
         memory_date: memoryDate,
         author_id: session.user.id,
         author_name: currentProfile?.nickname || displayNameFromEmail(userEmail),
+        ...(uploaded.length ? { photo_paths: uploaded } : {}),
       });
 
-      if (insertError) throw insertError;
+      if (insertError) throw new Error(insertError.message);
+      uploaded = [];
 
       setTitle("");
       setContent("");
+      setAddPhotoFiles([]);
       setMemoryDate(toLocalDateInputValue(new Date()));
       setShowAddMemory(false);
       await loadEntries();
     } catch (err) {
+      await removeUnusedPhotos(uploaded);
       const message =
         err instanceof Error ? err.message : "Unable to save memory.";
-      setError(message);
+      setAddSaveError(message);
     } finally {
       setSavingEntry(false);
     }
@@ -251,13 +265,22 @@ export function DiaryApp() {
     setEntries([]);
     setProfilesById({});
     setShowAddMemory(false);
+    setAddPhotoFiles([]);
+    setAddSaveError(null);
+    cancelEdit();
   }
 
   function startEdit(entry: Entry) {
+    if (savingEdit) return;
     setEditingEntryId(entry.id);
     setEditTitle(entry.title);
     setEditContent(entry.content);
     setEditMemoryDate(entry.memory_date);
+    const paths = entry.photo_paths ?? [];
+    originalPhotoEdit.current = { paths, updatedAt: entry.updated_at };
+    setRetainedPhotoPaths(paths);
+    setEditPhotoFiles([]);
+    setEditSaveError(null);
     setError(null);
   }
 
@@ -279,44 +302,63 @@ export function DiaryApp() {
     setEditTitle("");
     setEditContent("");
     setEditMemoryDate("");
+    setEditPhotoFiles([]);
+    setRetainedPhotoPaths([]);
+    setEditSaveError(null);
+    originalPhotoEdit.current = { paths: [] };
   }
 
   async function saveEdit(event: FormEvent<HTMLFormElement>, entryId: string) {
     event.preventDefault();
-    if (!session?.user?.id) return;
+    if (!session?.user?.id || savingEdit) return;
     const action = getSubmitAction(event);
     if (!editTitle.trim() || !editContent.trim() || !editMemoryDate) return;
 
+    let uploaded: string[] = [];
     try {
       setSavingEdit(true);
-      setError(null);
+      setEditSaveError(null);
+      const original = originalPhotoEdit.current;
+      const removed = original.paths.filter((path) => !retainedPhotoPaths.includes(path));
+      uploaded = await uploadDiaryPhotos(editPhotoFiles, session.user.id);
+      const photosChanged = Boolean(removed.length || uploaded.length);
 
-      const { error: updateError } = await supabase
+      let update = supabase
         .from("entries")
         .update({
           title: editTitle.trim(),
           content: editContent.trim(),
           is_draft: action === "draft",
           memory_date: editMemoryDate,
+          ...(photosChanged ? { photo_paths: [...retainedPhotoPaths, ...uploaded] } : {}),
         })
         .eq("id", entryId)
         .eq("author_id", session.user.id);
 
-      if (updateError) throw updateError;
+      if (photosChanged && original.updatedAt) update = update.eq("updated_at", original.updatedAt);
+      const { data: updatedEntries, error: updateError } = await update.select("id");
+      if (updateError) throw new Error(updateError.message);
+      if (!updatedEntries?.length) {
+        await loadEntries();
+        throw new Error("This memory changed while you were editing. Reopen it before saving again.");
+      }
+      uploaded = [];
+      await removeUnusedPhotos(removed);
 
       cancelEdit();
       await loadEntries();
     } catch (err) {
+      await removeUnusedPhotos(uploaded);
       const message =
         err instanceof Error ? err.message : "Unable to update memory.";
-      setError(message);
+      setEditSaveError(message);
     } finally {
       setSavingEdit(false);
     }
   }
 
   async function publishDraft(entryId: string) {
-    if (!session?.user?.id) return;
+    if (!session?.user?.id || savingEdit) return;
     try {
       setSavingEdit(true);
       setError(null);
@@ -334,6 +376,29 @@ export function DiaryApp() {
     } finally {
       setSavingEdit(false);
     }
+  }
+
+  function renderEditForm(entry: Entry) {
+    return (
+      <form className="space-y-3" onSubmit={(event) => saveEdit(event, entry.id)}>
+        <label className="block text-sm">Title<input className="input diary-content-text mt-1" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required /></label>
+        <label className="block text-sm">Memory<textarea ref={editMemoryTextareaRef} className="input diary-content-text mt-1 resize-y" rows={4} value={editContent} onChange={(event) => setEditContent(event.target.value)} required /></label>
+        <label className="block text-sm">Date<input className="input mt-1" type="date" value={editMemoryDate} onChange={(event) => setEditMemoryDate(event.target.value)} required /></label>
+        <DiaryPhotoPicker
+          savedPaths={retainedPhotoPaths}
+          files={editPhotoFiles}
+          onFilesChange={setEditPhotoFiles}
+          onRemoveSaved={(path) => setRetainedPhotoPaths((paths) => paths.filter((item) => item !== path))}
+          disabled={savingEdit}
+        />
+        {editSaveError ? <p className="text-sm text-rose-700" role="alert">{editSaveError}</p> : null}
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-primary" type="submit" value="publish" disabled={savingEdit}>{savingEdit ? "Saving..." : entry.is_draft ? "Publish" : "Save changes"}</button>
+          <button className="btn btn-soft" type="submit" value="draft" disabled={savingEdit}>Save draft</button>
+          <button className="btn btn-soft" type="button" onClick={cancelEdit} disabled={savingEdit}>Cancel</button>
+        </div>
+      </form>
+    );
   }
 
   useEffect(() => {
@@ -430,7 +495,8 @@ export function DiaryApp() {
       : null;
     return filteredEntries.reduce((total, entry) => {
       const characters = segmenter ? segmenter.segment(entry.content) : entry.content;
-      for (const _ of characters) total += 1;
+      const iterator = characters[Symbol.iterator]();
+      while (!iterator.next().done) total += 1;
       return total;
     }, 0);
   }, [filteredEntries]);
@@ -532,10 +598,9 @@ export function DiaryApp() {
     });
   }
 
-  function jumpToToday() {
-    const today = toLocalDateInputValue(new Date());
-    if (!bookDates.includes(today)) setShowBlankDays(true);
-    setSelectedBookDate(today);
+  function chooseBookDate(date: string) {
+    if (date && !bookDates.includes(date)) setShowBlankDays(true);
+    setSelectedBookDate(date);
   }
 
   function shiftBookDate(direction: -1 | 1) {
@@ -672,7 +737,7 @@ export function DiaryApp() {
             >
               + Add memory
             </button>
-            <button className="btn btn-soft" onClick={signOut}>
+            <button className="btn btn-soft" onClick={signOut} disabled={savingEntry || savingEdit}>
               Sign out
             </button>
           </div>
@@ -717,7 +782,9 @@ export function DiaryApp() {
                   required
                 />
               </label>
-              <div className="flex gap-2">
+              <DiaryPhotoPicker files={addPhotoFiles} onFilesChange={setAddPhotoFiles} disabled={savingEntry} />
+              {addSaveError ? <p className="text-sm text-rose-700" role="alert">{addSaveError}</p> : null}
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="submit"
                   value="publish"
@@ -738,6 +805,7 @@ export function DiaryApp() {
                   type="button"
                   className="btn btn-soft"
                   onClick={() => setShowAddMemory(false)}
+                  disabled={savingEntry}
                 >
                   Cancel
                 </button>
@@ -760,29 +828,24 @@ export function DiaryApp() {
                   <p className="text-xs uppercase tracking-wide text-amber-600">
                     Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
                   </p>
-                  <h3 className="mt-1 text-base font-medium text-zinc-800">
-                    {highlightSearchMatches(entry.title, searchPattern)}
-                  </h3>
-                  <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
-                    {highlightSearchMatches(entry.content, searchPattern)}
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      className="btn btn-soft"
-                      onClick={() => startEdit(entry)}
-                    >
-                      Edit draft
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => publishDraft(entry.id)}
-                      disabled={savingEdit}
-                    >
-                      {savingEdit ? "Publishing..." : "Publish now"}
-                    </button>
-                  </div>
+                  {editingEntryId === entry.id ? renderEditForm(entry) : (
+                    <>
+                      <h3 className="mt-1 text-base font-medium text-zinc-800">
+                        {highlightSearchMatches(entry.title, searchPattern)}
+                      </h3>
+                      <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
+                        {highlightSearchMatches(entry.content, searchPattern)}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
+                          Edit draft
+                        </button>
+                        <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
+                          {savingEdit ? "Publishing..." : "Publish now"}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -804,8 +867,8 @@ export function DiaryApp() {
                 <div className="diary-toolbar-row">
                   <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
                   <div className="diary-date-controls">
-                    <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => setSelectedBookDate(event.target.value)} />
-                    <button className="btn btn-soft" type="button" onClick={jumpToToday}>Today</button>
+                    <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => chooseBookDate(event.target.value)} />
+                    <button className="btn btn-soft" type="button" onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>Today</button>
                   </div>
                 </div>
                 <div className="diary-toolbar-row diary-toolbar-filters">
@@ -842,18 +905,14 @@ export function DiaryApp() {
                 {authorsInSpreadOrder.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
                   const authorEntries = selectedDateByAuthor.get(authorId) ?? [];
+                  const photoPaths = authorEntries.flatMap((entry) => entry.photo_paths ?? []);
                   return <article className={`diary-page${activeBookAuthor === authorId ? " is-mobile-active" : ""}`} key={authorId}>
                     <div className="diary-page-author">
                       <DiaryAuthorAvatar name={authorName} url={profilesById[authorId]?.avatar_url} />
                       <span className="diary-author-name">{authorName}</span>
                     </div>
                     {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" key={entry.id}>
-                      {editingEntryId === entry.id ? <form className="space-y-3" onSubmit={(event) => saveEdit(event, entry.id)}>
-                        <label className="block text-sm">Title<input className="input diary-content-text mt-1" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required /></label>
-                        <label className="block text-sm">Memory<textarea ref={editMemoryTextareaRef} className="input diary-content-text mt-1 resize-y" rows={4} value={editContent} onChange={(event) => setEditContent(event.target.value)} required /></label>
-                        <label className="block text-sm">Date<input className="input mt-1" type="date" value={editMemoryDate} onChange={(event) => setEditMemoryDate(event.target.value)} required /></label>
-                        <div className="flex flex-wrap gap-2"><button className="btn btn-primary" type="submit" value="publish" disabled={savingEdit}>Save changes</button><button className="btn btn-soft" type="submit" value="draft" disabled={savingEdit}>Save draft</button><button className="btn btn-soft" type="button" onClick={cancelEdit}>Cancel</button></div>
-                      </form> : <>
+                      {editingEntryId === entry.id ? renderEditForm(entry) : <>
                         <div
                           className={entry.author_id === userId ? "diary-memory-copy is-editable" : "diary-memory-copy"}
                           onDoubleClick={entry.author_id === userId ? () => startEdit(entry) : undefined}
@@ -893,6 +952,7 @@ export function DiaryApp() {
                         ) : null}
                       </div>
                     )}
+                    <DiaryPhotoGallery key={`${authorId}:${selectedBookDate}`} paths={photoPaths} />
                     {authorEntries.length > 0 && authorEntries.every((entry) => entry.author_id === userId) ? <button className="btn btn-primary mt-3" type="button" onClick={() => openAddMemory(selectedBookDate)}>+ Add another memory</button> : null}
                   </article>;
                 })}

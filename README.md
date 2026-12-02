@@ -81,6 +81,12 @@ Run this once:
 
 This adds an `is_draft` column so you can save entries privately before publishing. Drafts are only visible to their author.
 
+## 3.5) Enable diary photos
+
+Run `supabase/entries_add_photos.sql` in the Supabase SQL Editor after enabling drafts. Use the same two emails as in the entry policies. The migration adds photo paths to entries and creates a private Storage bucket. Published photos are available to both accounts, and draft photos are available to their author.
+
+Use **Add photos** when writing or editing a memory. Each memory supports up to 12 photos, each up to 15 MB. The diary groups photos by author and date in collapsible galleries. HEIC photos are converted to JPEG when the browser can decode them.
+
 ## 4) Set up Auth for just the two of you
 
 In Supabase dashboard:
@@ -114,3 +120,4 @@ If you are generating UI pieces in v0:
 - `supabase/profiles.sql`: nickname/avatar profile table + RLS
 - `supabase/comments.sql`: comments table + RLS
 - `supabase/entries_add_is_draft.sql`: one-time draft support migration
+- `supabase/entries_add_photos.sql`: private diary photo storage and policies
