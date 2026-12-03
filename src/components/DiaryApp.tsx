@@ -1020,7 +1020,6 @@ export function DiaryApp() {
                 {authorsInSpreadOrder.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
                   const authorEntries = selectedDateByAuthor.get(authorId) ?? [];
-                  const photoPaths = authorEntries.flatMap((entry) => entry.photo_paths ?? []);
                   return <article className={`diary-page${activeBookAuthor === authorId ? " is-mobile-active" : ""}`} key={authorId}>
                     <div className="diary-page-author">
                       <DiaryAuthorAvatar name={authorName} url={profilesById[authorId]?.avatar_url} />
@@ -1039,6 +1038,7 @@ export function DiaryApp() {
                         {entry.updated_at && hasBeenEdited(entry) ? (
                           <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>
                         ) : null}
+                        {entry.photo_paths?.length ? <DiaryPhotoGallery paths={entry.photo_paths} /> : null}
                         {userId ? (
                           <EntryInteractions
                             entryId={entry.id}
@@ -1067,7 +1067,6 @@ export function DiaryApp() {
                         ) : null}
                       </div>
                     )}
-                    <DiaryPhotoGallery key={`${authorId}:${selectedBookDate}`} paths={photoPaths} />
                     {authorEntries.length > 0 && authorEntries.every((entry) => entry.author_id === userId) ? <button className="btn btn-primary mt-3" type="button" onClick={() => openAddMemory(selectedBookDate)}>+ Add another memory</button> : null}
                   </article>;
                 })}

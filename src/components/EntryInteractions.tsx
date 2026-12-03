@@ -75,40 +75,43 @@ export function EntryInteractions({
   return (
     <div className="mt-3 space-y-3">
       {editAction ? <div className="diary-entry-actions">{editAction}</div> : null}
-      {comments.length > 0 ? (
-        <ul className="space-y-2">
-          {comments.map((comment) => (
-            <li key={comment.id}>
-              <span className="diary-author-name">
-                {diaryDisplayName(comment.author_name)}
-              </span>{" "}
-              <time className="diary-timestamp" dateTime={comment.created_at}>
-                {formatCommentTime(comment.created_at)}
-              </time>
-              <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <section className="diary-comments" aria-label="Comments">
+        <h5 className="diary-comments-heading">Comments</h5>
+        {comments.length > 0 ? (
+          <ul className="space-y-2">
+            {comments.map((comment) => (
+              <li key={comment.id}>
+                <span className="diary-author-name">
+                  {diaryDisplayName(comment.author_name)}
+                </span>{" "}
+                <time className="diary-timestamp" dateTime={comment.created_at}>
+                  {formatCommentTime(comment.created_at)}
+                </time>
+                <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
-      <form onSubmit={addComment} className="diary-note-form">
-        <input
-          className="input diary-control diary-note-input"
-          value={commentInput}
-          onChange={(event) => setCommentInput(event.target.value)}
-          placeholder="Leave a note..."
-          aria-label="Leave a note"
-          required
-        />
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={savingComment || !commentInput.trim()}
-        >
-          {savingComment ? "..." : "Send"}
-        </button>
-      </form>
-      {commentError ? <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p> : null}
+        <form onSubmit={addComment} className="diary-note-form">
+          <input
+            className="input diary-control diary-note-input"
+            value={commentInput}
+            onChange={(event) => setCommentInput(event.target.value)}
+            placeholder="Leave a note..."
+            aria-label="Leave a note"
+            required
+          />
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={savingComment || !commentInput.trim()}
+          >
+            {savingComment ? "..." : "Send"}
+          </button>
+        </form>
+        {commentError ? <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p> : null}
+      </section>
     </div>
   );
 }
