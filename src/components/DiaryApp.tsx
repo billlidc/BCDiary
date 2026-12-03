@@ -11,6 +11,37 @@ import { EntryInteractions } from "./EntryInteractions";
 import { DiaryPhotoGallery, DiaryPhotoPicker } from "./DiaryPhotos";
 import { LoginScreen } from "./LoginScreen";
 
+const defaultMemorableDates = [
+  "2024-10-09",
+  "2025-02-20",
+  "2026-02-14",
+  "2026-05-17",
+];
+const memorableDatesKey = "bcdiary-memorable-dates";
+
+function loadMemorableDates(): string[] {
+  if (typeof window === "undefined") return defaultMemorableDates;
+  try {
+    const dates: unknown = JSON.parse(localStorage.getItem(memorableDatesKey) ?? "null");
+    if (Array.isArray(dates) && dates.every((date) => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date))) {
+      return Array.from(new Set(dates)).sort();
+    }
+  } catch {
+    return defaultMemorableDates;
+  }
+  return defaultMemorableDates;
+}
+
+function ActivityHeart() {
+  return (
+    <span className="diary-activity-heart" aria-hidden="true">
+      <svg viewBox="0 0 16 16">
+        <path d="M8 14.5 2 8.4C-2 4.4 4 .1 8 4.3 12 .1 18 4.4 14 8.4Z" />
+      </svg>
+    </span>
+  );
+}
+
 const activityMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
 const activityDayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 
@@ -171,7 +202,11 @@ export function DiaryApp() {
   const [selectedBookDate, setSelectedBookDate] = useState("");
   const [showBlankDays, setShowBlankDays] = useState(false);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
-  const [activityYear, setActivityYear] = useState(() => new Date().getFullYear());
+  const [memorableDates, setMemorableDates] = useState(loadMemorableDates);
+  const [showMemorableDates, setShowMemorableDates] = useState(false);
+  const [newMemorableDate, setNewMemorableDate] = useState("");
+  const [memorableDatesError, setMemorableDatesError] = useState("");
+  const [selectedActivityYear, setActivityYear] = useState(() => new Date().getFullYear());
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<"all" | "me" | string>("all");
   const [exporting, setExporting] = useState<boolean>(false);
@@ -640,7 +675,7 @@ export function DiaryApp() {
   const [, cathyId] = authorsInSpreadOrder;
   const { authorsByDate, activityYears } = useMemo(() => {
     const authorsByDate = new Map<string, Set<string>>();
-    const years = new Set([new Date().getFullYear()]);
+    const years = new Set([new Date().getFullYear(), ...Array.from(memorableDates, (date) => Number(date.slice(0, 4)))]);
     for (const entry of entries) {
       if (entry.is_draft) continue;
       const authors = authorsByDate.get(entry.memory_date) ?? new Set<string>();
@@ -649,7 +684,8 @@ export function DiaryApp() {
       years.add(Number(entry.memory_date.slice(0, 4)));
     }
     return { authorsByDate, activityYears: [...years].sort((a, b) => b - a) };
-  }, [entries]);
+  }, [entries, memorableDates]);
+  const activityYear = activityYears.includes(selectedActivityYear) ? selectedActivityYear : activityYears[0];
   const activityYearIndex = activityYears.indexOf(activityYear);
   const olderActivityYear = activityYears[activityYearIndex + 1];
   const newerActivityYear = activityYears[activityYearIndex - 1];
@@ -668,6 +704,18 @@ export function DiaryApp() {
     }
     return weeks;
   }, [activityYear]);
+
+  function saveMemorableDates(dates: string[]) {
+    try {
+      localStorage.setItem(memorableDatesKey, JSON.stringify(dates));
+      setMemorableDates(dates);
+      setMemorableDatesError("");
+      return true;
+    } catch {
+      setMemorableDatesError("This browser could not save your special dates.");
+      return false;
+    }
+  }
 
   function openActivityDate(date: string, hasOwnMemory: boolean, fromKeyboard: boolean) {
     setSearchQuery("");
@@ -1114,8 +1162,35 @@ export function DiaryApp() {
                   >
                     ›
                   </button>
+                  <button type="button" className="btn btn-soft diary-activity-year-button" aria-label="Configure special dates" title="Configure special dates" aria-expanded={showMemorableDates} aria-controls={showMemorableDates ? "diary-special-dates" : undefined} onClick={() => setShowMemorableDates((open) => !open)}>
+                    <ActivityHeart />
+                  </button>
                 </div>
               </div>
+              {showMemorableDates && (
+                <div id="diary-special-dates" className="diary-special-dates">
+                  <form onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!newMemorableDate || memorableDates.includes(newMemorableDate)) return;
+                    if (saveMemorableDates([...memorableDates, newMemorableDate].sort())) {
+                      setActivityYear(Number(newMemorableDate.slice(0, 4)));
+                      setNewMemorableDate("");
+                    }
+                  }}>
+                    <input className="input diary-control" type="date" min="0001-01-01" max="9999-12-31" aria-label="Special date" value={newMemorableDate} onChange={(event) => setNewMemorableDate(event.target.value)} required />
+                    <button type="submit" className="btn btn-soft" disabled={!newMemorableDate || memorableDates.includes(newMemorableDate)}>Add date</button>
+                  </form>
+                  <ul>
+                    {memorableDates.map((date) => (
+                      <li key={date}>
+                        <span>{formatPrettyDate(date)}</span>
+                        <button type="button" className="btn btn-soft" aria-label={`Remove ${formatPrettyDate(date)}`} onClick={() => saveMemorableDates(memorableDates.filter((item) => item !== date))}>Remove</button>
+                      </li>
+                    ))}
+                  </ul>
+                  {memorableDatesError && <p role="alert">{memorableDatesError}</p>}
+                </div>
+              )}
               <div className="diary-activity-scroll">
                 <div className="diary-activity-grid">
                   {activityWeeks.map((week, index) => {
@@ -1128,11 +1203,12 @@ export function DiaryApp() {
                         const who = authors?.size === 2 ? "both" : authors?.has(authorsInSpreadOrder[0]) ? "first" : authors?.has(cathyId) ? "second" : "none";
                         const hasOwnMemory = Boolean(userId && authors?.has(userId));
                         const names = authors ? [...authors].map((id) => authorDisplayName(id, userId, welcomeName, profilesById, entries)).join(" and ") : "No memories";
-                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${names}. ${hasOwnMemory ? "Read memories" : "Open diary page"}`;
-                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-write-memory"} className="diary-activity-day" data-authors={who} aria-label={label} title={label} onClick={(event) => {
+                        const isMemorable = memorableDates.includes(date);
+                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${isMemorable ? "Memorable day. " : ""}${names}. ${hasOwnMemory ? "Read memories" : "Open diary page"}`;
+                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-write-memory"} className="diary-activity-day" data-authors={isMemorable ? undefined : who} data-memorable={isMemorable ? "true" : undefined} aria-label={label} title={label} onClick={(event) => {
                           event.preventDefault();
                           openActivityDate(date, hasOwnMemory, event.detail === 0);
-                        }} />;
+                        }}>{isMemorable && <ActivityHeart />}</a>;
                       })}
                     </div>;
                   })}
@@ -1142,6 +1218,7 @@ export function DiaryApp() {
                 <span><i data-authors="none" /> Neither</span>
                 {authorsInSpreadOrder.map((id, index) => <span key={id}><i data-authors={index === 0 ? "first" : "second"} /> {authorDisplayName(id, userId, welcomeName, profilesById, entries)}</span>)}
                 <span><i data-authors="both" /> Both</span>
+                <span><ActivityHeart /> Memorable day</span>
               </div>
             </section>
           )}
