@@ -293,9 +293,6 @@ h1, h2, h3, h4, .diary-cover-title {
 .diary-memory h4 { margin: 0 0 .75rem; color: #4d433e; font: 800 1.5rem/1.3 var(--content-font); overflow-wrap: anywhere; }
 .diary-memory-copy > .diary-content-text, .diary-comment-text { margin: 0; color: #554a42; font-size: 1rem; line-height: 1.75; overflow-wrap: anywhere; }
 .diary-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.diary-comments-toggle { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-width: 34px; margin-inline-start: auto; }
-.diary-message-icon { position: relative; display: block; width: 16px; height: 12px; border: 1.5px solid currentColor; border-radius: 4px; }
-.diary-message-icon::after { content: ""; position: absolute; bottom: -4px; left: 3px; width: 5px; height: 5px; transform: rotate(45deg); border-bottom: 1.5px solid currentColor; border-right: 1.5px solid currentColor; background: #fff; }
 .diary-note-form { display: flex; gap: .5rem; max-width: 23rem; margin-inline-start: auto; }
 .diary-note-input { flex: 1; min-width: 0; border-radius: 5px; font: 400 .75rem/1.4 var(--ui-font); }
 .diary-photo-gallery { margin-top: .85rem; border: 1px solid #d8cbb9; border-radius: 7px; background: #faf5eb; }
@@ -390,9 +387,8 @@ h1, h2, h3, h4, .diary-cover-title {
   .diary-spread-heading { padding: .8rem; }
   .diary-book .btn { min-height: 40px; padding: .4rem .5rem; font-size: .61rem; }
   .diary-toolbar .btn { min-height: 44px; }
-  .diary-book .diary-comments-toggle, .diary-note-form .btn { min-height: 44px; }
+  .diary-note-form .btn { min-height: 44px; }
   .diary-book .diary-photo-viewer .btn, .diary-book .diary-photo-picker-label { min-height: 44px; }
-  .diary-comments-toggle { min-width: 44px; }
   .diary-spread-heading .btn { padding: .45rem .35rem; }
   .diary-book-footer { font-size: .7rem; }
   .diary-book-footer { flex-wrap: wrap; gap: .65rem; }

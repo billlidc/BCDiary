@@ -29,7 +29,6 @@ export function EntryInteractions({
 }: EntryInteractionsProps) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentInput, setCommentInput] = useState("");
-  const [showComments, setShowComments] = useState(false);
   const [savingComment, setSavingComment] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
 
@@ -72,67 +71,43 @@ export function EntryInteractions({
     }
   }
 
-  const commentsLabel = showComments ? "Hide comments" : "Show comments";
-
   return (
     <div className="mt-3 space-y-3">
-      <div className="diary-entry-actions">
-        {editAction}
-        <button
-          type="button"
-          className="btn btn-soft diary-comments-toggle"
-          aria-expanded={showComments}
-          aria-label={comments.length ? `${commentsLabel} (${comments.length})` : commentsLabel}
-          title={commentsLabel}
-          onClick={() => setShowComments((current) => !current)}
-        >
-          <span className="diary-message-icon" aria-hidden="true" />
-          {comments.length > 0 ? <span aria-hidden="true">{comments.length}</span> : null}
-        </button>
-      </div>
-
-      {showComments ? (
-        <div className="space-y-3">
-          {comments.length > 0 ? (
-            <ul className="space-y-2">
-              {comments.map((comment) => (
-                <li key={comment.id}>
-                  <span className="diary-author-name">
-                    {comment.author_name}
-                  </span>{" "}
-                  <time className="diary-timestamp" dateTime={comment.created_at}>
-                    {formatCommentTime(comment.created_at)}
-                  </time>
-                  <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[10px] text-zinc-500">
-              No comments yet. Be the first!
-            </p>
-          )}
-
-          <form onSubmit={addComment} className="diary-note-form">
-            <input
-              className="input diary-control diary-note-input"
-              value={commentInput}
-              onChange={(event) => setCommentInput(event.target.value)}
-              placeholder="Leave a note..."
-              aria-label="Leave a note"
-              required
-            />
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={savingComment || !commentInput.trim()}
-            >
-              {savingComment ? "..." : "Send"}
-            </button>
-          </form>
-          {commentError ? <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p> : null}
-        </div>
+      {editAction ? <div className="diary-entry-actions">{editAction}</div> : null}
+      {comments.length > 0 ? (
+        <ul className="space-y-2">
+          {comments.map((comment) => (
+            <li key={comment.id}>
+              <span className="diary-author-name">
+                {comment.author_name}
+              </span>{" "}
+              <time className="diary-timestamp" dateTime={comment.created_at}>
+                {formatCommentTime(comment.created_at)}
+              </time>
+              <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
+            </li>
+          ))}
+        </ul>
       ) : null}
+
+      <form onSubmit={addComment} className="diary-note-form">
+        <input
+          className="input diary-control diary-note-input"
+          value={commentInput}
+          onChange={(event) => setCommentInput(event.target.value)}
+          placeholder="Leave a note..."
+          aria-label="Leave a note"
+          required
+        />
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={savingComment || !commentInput.trim()}
+        >
+          {savingComment ? "..." : "Send"}
+        </button>
+      </form>
+      {commentError ? <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p> : null}
     </div>
   );
 }
