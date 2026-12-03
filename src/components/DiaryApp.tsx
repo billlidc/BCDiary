@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, TouchEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
+import { diaryDisplayName, displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
 import { removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryPhotos";
 import { supabase } from "@/lib/supabaseClient";
 import type { Entry, Profile } from "@/lib/types";
@@ -24,6 +24,22 @@ function toLocalDateInputValue(date: Date): string {
 function parseDateOnlyAsLocal(value: string): Date {
   const [year, month, day] = value.split("-").map(Number);
   return new Date(year, (month || 1) - 1, day || 1, 12, 0, 0, 0);
+}
+
+const chineseDigits = "〇一二三四五六七八九";
+const chineseWeekdayFormat = new Intl.DateTimeFormat("zh-CN", { weekday: "long" });
+
+function formatChineseDayNumber(value: number): string {
+  if (value < 10) return chineseDigits[value];
+  const tens = Math.floor(value / 10);
+  const ones = value % 10;
+  return `${tens === 1 ? "" : chineseDigits[tens]}十${ones ? chineseDigits[ones] : ""}`;
+}
+
+function formatChineseDate(value: string): string {
+  const [year, month, day] = value.split("-");
+  const yearText = Array.from(year, (digit) => chineseDigits[Number(digit)]).join("");
+  return `${yearText}年${formatChineseDayNumber(Number(month))}月${formatChineseDayNumber(Number(day))}日`;
 }
 
 function formatPrettyDate(value: string, includeWeekday = false): string {
@@ -120,7 +136,7 @@ function authorDisplayName(
   entries: Entry[],
 ): string {
   if (authorId === currentUserId) return currentUserName;
-  return (
+  return diaryDisplayName(
     profilesById[authorId]?.nickname ||
     entries.find((entry) => entry.author_id === authorId)?.author_name ||
     "Your partner"
@@ -171,12 +187,12 @@ export function DiaryApp() {
   const blockedUser = session && !isAllowedEmail(userEmail);
 
   const currentProfile = userId ? profilesById[userId] : undefined;
-  const welcomeName = currentProfile?.nickname || displayNameFromEmail(userEmail);
+  const welcomeName = diaryDisplayName(currentProfile?.nickname || displayNameFromEmail(userEmail));
   const welcomeAvatar = currentProfile?.avatar_url || null;
 
   const getEntryDisplayName = useCallback(
     (entry: Entry): string =>
-      profilesById[entry.author_id]?.nickname || entry.author_name,
+      diaryDisplayName(profilesById[entry.author_id]?.nickname || entry.author_name),
     [profilesById],
   );
 
@@ -238,7 +254,7 @@ export function DiaryApp() {
         is_draft: action === "draft",
         memory_date: memoryDate,
         author_id: session.user.id,
-        author_name: currentProfile?.nickname || displayNameFromEmail(userEmail),
+        author_name: welcomeName,
         ...(uploaded.length ? { photo_paths: uploaded } : {}),
       });
 
@@ -976,10 +992,17 @@ export function DiaryApp() {
                 </div>
               </div>
               <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
-                <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.indexOf(selectedBookDate) <= 0)}>← Previous</button>
-                <div><p className="diary-date-kicker">A day in our story</p><h3>{selectedBookDate ? formatPrettyDate(selectedBookDate, true) : "Choose a date"}</h3></div>
-                <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
+                <div className="diary-date-label" lang={selectedBookDate ? "zh-CN" : undefined}>
+                  <h3>{selectedBookDate ? formatChineseDate(selectedBookDate) : "Choose a date"}</h3>
+                  {selectedBookDate && (
+                    <p className="diary-weekday">{chineseWeekdayFormat.format(parseDateOnlyAsLocal(selectedBookDate))}</p>
+                  )}
+                </div>
               </div>
+              <nav className="diary-page-navigation" aria-label="Browse diary dates">
+                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.indexOf(selectedBookDate) <= 0)}>← Previous</button>
+                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
+              </nav>
               <div className="diary-mobile-tabs" role="tablist" aria-label="Diary pages">
                 {bookAuthors.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
@@ -1011,7 +1034,7 @@ export function DiaryApp() {
                           onTouchEnd={(event) => handleEntryTouchEnd(event, entry)}
                         >
                           <h4>{highlightSearchMatches(entry.title, searchPattern)}</h4>
-                          <p className="diary-content-text whitespace-pre-wrap">{highlightSearchMatches(entry.content, searchPattern)}</p>
+                          <p className="diary-content-text whitespace-pre-wrap" lang="zh-CN">{highlightSearchMatches(entry.content, searchPattern)}</p>
                         </div>
                         {entry.updated_at && hasBeenEdited(entry) ? (
                           <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>

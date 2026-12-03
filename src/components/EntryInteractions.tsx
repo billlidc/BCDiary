@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { diaryDisplayName } from "@/lib/auth";
 import { supabase } from "@/lib/supabaseClient";
 import type { Comment } from "@/lib/types";
 
@@ -79,7 +80,7 @@ export function EntryInteractions({
           {comments.map((comment) => (
             <li key={comment.id}>
               <span className="diary-author-name">
-                {comment.author_name}
+                {diaryDisplayName(comment.author_name)}
               </span>{" "}
               <time className="diary-timestamp" dateTime={comment.created_at}>
                 {formatCommentTime(comment.created_at)}
