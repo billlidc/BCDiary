@@ -200,7 +200,7 @@ export function DiaryApp() {
   const [editMemoryDate, setEditMemoryDate] = useState("");
   const [bookOpen, setBookOpen] = useState(false);
   const [selectedBookDate, setSelectedBookDate] = useState("");
-  const [showBlankDays, setShowBlankDays] = useState(false);
+  const [showBlankDays, setShowBlankDays] = useState(true);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
   const [memorableDates, setMemorableDates] = useState(loadMemorableDates);
   const [showMemorableDates, setShowMemorableDates] = useState(false);
@@ -1011,7 +1011,10 @@ export function DiaryApp() {
         <section className="diary-book-section mt-4 space-y-4">
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           {loadingEntries ? <p className="text-zinc-500">Loading memories...</p> : !bookOpen ? (
-            <button type="button" className="diary-cover" onClick={() => setBookOpen(true)} aria-label="Open the diary">
+            <button type="button" className="diary-cover" onClick={() => {
+              setSelectedBookDate(toLocalDateInputValue(new Date()));
+              setBookOpen(true);
+            }} aria-label="Open the diary">
               <span className="diary-cover-title" lang="zh-CN">姐姐和小狗的日记</span>
               <span className="diary-cover-illustration" aria-hidden="true" />
               <span className="diary-cover-note" lang="zh-CN">始于 <time dateTime="2024-10-09">2024/10/09</time></span>
@@ -1035,7 +1038,7 @@ export function DiaryApp() {
                       <option value="me">My entries</option>
                       {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                     </select>
-                    <label className="diary-blank-toggle"><input type="checkbox" checked={showBlankDays} onChange={(event) => setShowBlankDays(event.target.checked)} /> Include blank days</label>
+                    <label className="diary-blank-toggle"><input type="checkbox" checked={!showBlankDays} onChange={(event) => setShowBlankDays(!event.target.checked)} /> Only show written days</label>
                   </div>
                 </div>
               </div>
@@ -1048,7 +1051,7 @@ export function DiaryApp() {
                 </div>
               </div>
               <nav className="diary-page-navigation" aria-label="Browse diary dates">
-                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.indexOf(selectedBookDate) <= 0)}>← Previous</button>
+                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}>← Previous</button>
                   <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
               </nav>
               <div className="diary-mobile-tabs" role="tablist" aria-label="Diary pages">
