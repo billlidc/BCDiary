@@ -31,6 +31,7 @@ export function EntryInteractions({
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentInput, setCommentInput] = useState("");
   const [savingComment, setSavingComment] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [commentError, setCommentError] = useState<string | null>(null);
 
   const loadComments = useCallback(async () => {
@@ -48,7 +49,7 @@ export function EntryInteractions({
 
   async function addComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!commentInput.trim()) return;
+    if (!commentInput.trim() || savingComment || deletingCommentId) return;
 
     try {
       setSavingComment(true);
@@ -72,6 +73,27 @@ export function EntryInteractions({
     }
   }
 
+  async function deleteComment(comment: Comment) {
+    if (comment.user_id !== userId || deletingCommentId || savingComment) return;
+    if (!window.confirm("Permanently delete this comment? This cannot be undone.")) return;
+    setDeletingCommentId(comment.id);
+    setCommentError(null);
+    try {
+      const { data, error } = await supabase.from("comments").delete()
+        .eq("id", comment.id)
+        .eq("entry_id", entryId)
+        .eq("user_id", userId)
+        .select("id");
+      if (error) throw new Error(error.message);
+      if (!data?.length) throw new Error("Unable to delete this comment. Refresh and try again.");
+      setComments((current) => current.filter((item) => item.id !== comment.id));
+    } catch (error) {
+      setCommentError(error instanceof Error ? error.message : "Unable to delete this comment.");
+    } finally {
+      setDeletingCommentId(null);
+    }
+  }
+
   return (
     <div className="mt-3 space-y-3">
       {editAction ? <div className="diary-entry-actions">{editAction}</div> : null}
@@ -87,6 +109,11 @@ export function EntryInteractions({
                 <time className="diary-timestamp" dateTime={comment.created_at}>
                   {formatCommentTime(comment.created_at)}
                 </time>
+                {comment.user_id === userId && (
+                  <button type="button" className="diary-comment-delete" onClick={() => deleteComment(comment)} disabled={savingComment || Boolean(deletingCommentId)}>
+                    {deletingCommentId === comment.id ? "Deleting..." : "Delete comment"}
+                  </button>
+                )}
                 <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
               </li>
             ))}
@@ -105,7 +132,7 @@ export function EntryInteractions({
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={savingComment || !commentInput.trim()}
+            disabled={savingComment || Boolean(deletingCommentId) || !commentInput.trim()}
           >
             {savingComment ? "..." : "Send"}
           </button>

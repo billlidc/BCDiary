@@ -302,6 +302,9 @@ h1, h2, h3, h4, .diary-cover-title {
   border-radius: 5px;
 }
 .diary-comments-heading { margin: 0; color: #5c5363; font: 400 .55rem/1.6 var(--ui-font); }
+.diary-comment-delete { margin-inline-start: .5rem; padding: .2rem .4rem; border: 1px solid #d9b9c3; border-radius: 4px; background: #fff; color: #9f1239; font: 400 .55rem/1.5 var(--ui-font); cursor: pointer; }
+.diary-comment-delete:hover:not(:disabled) { background: #fff1f4; }
+.diary-comment-delete:disabled { opacity: .6; cursor: default; }
 .diary-note-form { display: flex; gap: .5rem; max-width: 23rem; margin-inline-start: auto; }
 .diary-note-input { flex: 1; min-width: 0; border: 1px solid #d4d4d4; border-radius: 5px; font: 400 .75rem/1.4 var(--ui-font); }
 .diary-book .diary-note-form .btn { padding-inline: .55rem; border: 1px solid #d4d4d4; border-radius: 5px; background: #fff; color: #383838; box-shadow: none; font: 400 .68rem/1.6 var(--ui-font); }

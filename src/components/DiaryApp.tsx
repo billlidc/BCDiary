@@ -466,30 +466,34 @@ export function DiaryApp() {
     }
   }
 
-  async function deleteDraft(entry: Entry) {
-    if (!session?.user?.id || savingEdit) return;
-    if (!window.confirm(`Delete “${entry.title}” permanently? This cannot be undone.`)) return;
+  async function deleteEntry(entry: Entry) {
+    if (!userId || entry.author_id !== userId || savingEdit) return;
+    const isDraft = Boolean(entry.is_draft);
+    const kind = isDraft ? "draft" : "entry";
+    if (!window.confirm(`Permanently delete “${entry.title}” from ${formatPrettyDate(entry.memory_date)}?${isDraft ? "" : " Its comments will also be deleted."} This cannot be undone.`)) return;
 
     try {
       setSavingEdit(true);
       setDraftActionLoading(`delete:${entry.id}`);
-      setDraftActionError(null);
+      if (isDraft) setDraftActionError(null);
+      else setError(null);
       const { data: deletedEntries, error: deleteError } = await supabase
         .from("entries")
         .delete()
         .eq("id", entry.id)
-        .eq("author_id", session.user.id)
-        .eq("is_draft", true)
+        .eq("author_id", userId)
+        .eq("is_draft", isDraft)
         .select("id");
-      if (deleteError) throw deleteError;
-      if (!deletedEntries?.length) throw new Error("This draft is no longer available. Refresh the list and try again.");
+      if (deleteError) throw new Error(deleteError.message);
+      if (!deletedEntries?.length) throw new Error(`This ${kind} is no longer available. Refresh and try again.`);
 
       await removeUnusedPhotos(entry.photo_paths ?? []);
       await loadEntries();
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Unable to delete draft.";
-      setDraftActionError(message);
+        err instanceof Error ? err.message : `Unable to delete ${kind}.`;
+      if (isDraft) setDraftActionError(message);
+      else setError(message);
     } finally {
       setDraftActionLoading(null);
       setSavingEdit(false);
@@ -991,7 +995,7 @@ export function DiaryApp() {
                           <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
                             {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
                           </button>
-                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteDraft(entry)} disabled={savingEdit}>
+                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteEntry(entry)} disabled={savingEdit}>
                             {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
                           </button>
                         </div>
@@ -1096,9 +1100,14 @@ export function DiaryApp() {
                             userId={userId}
                             displayName={welcomeName}
                             editAction={entry.author_id === userId ? (
-                              <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} aria-label={`Edit ${entry.title}`}>
-                                Edit
-                              </button>
+                              <>
+                                <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} disabled={savingEdit} aria-label={`Edit ${entry.title}`}>
+                                  Edit
+                                </button>
+                                <button className="btn btn-soft text-rose-700" type="button" onClick={() => deleteEntry(entry)} disabled={savingEdit} aria-label={`Delete entry ${entry.title}`}>
+                                  {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete entry"}
+                                </button>
+                              </>
                             ) : null}
                           />
                         ) : null}
