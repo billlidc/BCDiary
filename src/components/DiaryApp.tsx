@@ -200,6 +200,7 @@ export function DiaryApp() {
   const [editMemoryDate, setEditMemoryDate] = useState("");
   const [bookOpen, setBookOpen] = useState(false);
   const [selectedBookDate, setSelectedBookDate] = useState("");
+  const isTodayPage = selectedBookDate === toLocalDateInputValue(new Date());
   const [showBlankDays, setShowBlankDays] = useState(true);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
   const [memorableDates, setMemorableDates] = useState(loadMemorableDates);
@@ -1025,7 +1026,7 @@ export function DiaryApp() {
               <span className="diary-cover-open">Open the diary <span aria-hidden="true">→</span></span>
             </button>
           ) : (
-            <div className="diary-book">
+            <div className="diary-book" data-today={isTodayPage || undefined}>
               <div className="diary-toolbar">
                 <div className="diary-toolbar-row">
                   <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
@@ -1048,6 +1049,9 @@ export function DiaryApp() {
               </div>
               <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
                 <div className="diary-date-label" lang={selectedBookDate ? "zh-CN" : undefined}>
+                  {isTodayPage && (
+                    <p className="diary-today-badge">今天 <span lang="en">TODAY</span></p>
+                  )}
                   <h3>{selectedBookDate ? formatChineseDate(selectedBookDate) : "Choose a date"}</h3>
                   {selectedBookDate && (
                     <p className="diary-weekday">{chineseWeekdayFormat.format(parseDateOnlyAsLocal(selectedBookDate))}</p>
