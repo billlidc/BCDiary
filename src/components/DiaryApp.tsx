@@ -234,8 +234,35 @@ export function DiaryApp() {
   );
 
   function openAddMemory(date = toLocalDateInputValue(new Date())) {
-    setMemoryDate(date);
+    if (!userId || showAddMemory) return;
+    setAddSaveError(null);
+    let draft: { title: string; content: string; date: string } | null = null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(`bcdiary-unfinished:${userId}`) ?? "null");
+      if (typeof saved?.title === "string" && typeof saved?.content === "string" && typeof saved?.date === "string") {
+        draft = saved;
+      }
+    } catch {
+      setAddSaveError("Could not read the unfinished memory from this browser.");
+    }
+    setTitle(draft?.title ?? "");
+    setContent(draft?.content ?? "");
+    setMemoryDate(draft?.date || date);
     setShowAddMemory(true);
+  }
+
+  function saveUnfinishedMemory(nextTitle: string, nextContent: string, date: string) {
+    if (!userId) return;
+    const key = `bcdiary-unfinished:${userId}`;
+    try {
+      if (nextTitle || nextContent) {
+        localStorage.setItem(key, JSON.stringify({ title: nextTitle, content: nextContent, date }));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      setAddSaveError("Could not save your unfinished memory on this device.");
+    }
   }
 
   const loadEntries = useCallback(async () => {
@@ -297,6 +324,7 @@ export function DiaryApp() {
 
       if (insertError) throw new Error(insertError.message);
       uploaded = [];
+      saveUnfinishedMemory("", "", memoryDate);
 
       setTitle("");
       setContent("");
@@ -914,7 +942,10 @@ export function DiaryApp() {
                   type="date"
                   className="input mt-1"
                   value={memoryDate}
-                  onChange={(event) => setMemoryDate(event.target.value)}
+                  onChange={(event) => {
+                    setMemoryDate(event.target.value);
+                    saveUnfinishedMemory(title, content, event.target.value);
+                  }}
                   required
                 />
               </label>
@@ -923,7 +954,10 @@ export function DiaryApp() {
                 <input
                   className="input diary-content-text mt-1"
                   value={title}
-                  onChange={(event) => setTitle(event.target.value)}
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    saveUnfinishedMemory(event.target.value, content, memoryDate);
+                  }}
                   placeholder="A sweet little headline"
                   required
                 />
@@ -935,13 +969,17 @@ export function DiaryApp() {
                   className="input diary-content-text diary-add-memory-textarea mt-1 resize-none overflow-hidden"
                   rows={4}
                   value={content}
-                  onChange={(event) => setContent(event.target.value)}
+                  onChange={(event) => {
+                    setContent(event.target.value);
+                    saveUnfinishedMemory(title, event.target.value, memoryDate);
+                  }}
                   onInput={(event) => autoResizeTextarea(event.currentTarget)}
                   placeholder="What happened today?"
                   required
                 />
               </label>
               <DiaryPhotoPicker files={addPhotoFiles} onFilesChange={setAddPhotoFiles} disabled={savingEntry} />
+              <p className="text-xs text-zinc-600">Unfinished text is saved on this device. Save draft to access it from another device.</p>
               {addSaveError ? <p className="text-sm text-rose-700" role="alert">{addSaveError}</p> : null}
               <div className="flex flex-wrap gap-2">
                 <button
@@ -966,7 +1004,7 @@ export function DiaryApp() {
                   onClick={() => setShowAddMemory(false)}
                   disabled={savingEntry}
                 >
-                  Cancel
+                  Close
                 </button>
               </div>
             </form>
