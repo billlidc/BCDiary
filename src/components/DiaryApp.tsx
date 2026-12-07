@@ -200,6 +200,7 @@ export function DiaryApp() {
   const [editMemoryDate, setEditMemoryDate] = useState("");
   const [bookOpen, setBookOpen] = useState(false);
   const [selectedBookDate, setSelectedBookDate] = useState("");
+  const [shareFeedback, setShareFeedback] = useState<{ date: string; message: string } | null>(null);
   const isTodayPage = selectedBookDate === toLocalDateInputValue(new Date());
   const [showBlankDays, setShowBlankDays] = useState(true);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
@@ -525,6 +526,13 @@ export function DiaryApp() {
   }
 
   useEffect(() => {
+    const sharedDate = new URLSearchParams(window.location.search).get("date");
+    if (sharedDate && /^\d{4}-\d{2}-\d{2}$/.test(sharedDate)
+      && toLocalDateInputValue(parseDateOnlyAsLocal(sharedDate)) === sharedDate) {
+      setSelectedBookDate(sharedDate);
+      setBookOpen(true);
+    }
+
     supabase.auth.getSession().then(({ data }) => {
       const nextSession = data.session;
       setSession(nextSession);
@@ -735,6 +743,18 @@ export function DiaryApp() {
       target?.scrollIntoView({ block: writeButton ? "center" : "start" });
       if (!writeButton || fromKeyboard) target?.focus({ preventScroll: true });
     });
+  }
+
+  async function shareDay() {
+    if (!selectedBookDate) return;
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set("date", selectedBookDate);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setShareFeedback({ date: selectedBookDate, message: "Day link copied" });
+    } catch {
+      window.prompt("Copy this diary day link:", url.href);
+    }
   }
 
   function chooseBookDate(date: string) {
@@ -1060,8 +1080,12 @@ export function DiaryApp() {
               </div>
               <nav className="diary-page-navigation" aria-label="Browse diary dates">
                   <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}>← Previous</button>
+                  <button type="button" className="btn btn-soft" onClick={shareDay} disabled={!selectedBookDate}>Share day</button>
                   <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
               </nav>
+              <p className="text-center text-xs text-zinc-600" role="status">
+                {shareFeedback?.date === selectedBookDate ? shareFeedback.message : ""}
+              </p>
               <div className="diary-mobile-tabs" role="tablist" aria-label="Diary pages">
                 {bookAuthors.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
