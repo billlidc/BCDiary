@@ -6,6 +6,7 @@ const pressStart = Press_Start_2P({
   subsets: ["latin"],
   weight: "400",
   display: "swap",
+  variable: "--font-pixel",
 });
 
 export const metadata: Metadata = {
@@ -27,8 +28,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={pressStart.className}>{children}</body>
+    <html lang="en" className={pressStart.variable}>
+      <body>{children}</body>
     </html>
   );
 }
