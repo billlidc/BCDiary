@@ -1125,24 +1125,22 @@ export function DiaryApp() {
           ) : (
             <div className="diary-book" data-today={isTodayPage || undefined}>
               <div className="diary-toolbar">
-                <div className="diary-toolbar-row">
+                <div className="diary-date-controls" role="group" aria-label="Diary navigation">
                   <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
-                  <div className="diary-date-controls">
                     <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => chooseBookDate(event.target.value)} />
                     <button className="btn btn-soft diary-today-button" type="button" aria-current={isTodayPage ? "date" : undefined} onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>
-                      {isTodayPage ? <><span lang="zh-CN">今天</span> TODAY</> : "Today"}
+                    Today
                     </button>
-                  </div>
                 </div>
-                <div className="diary-toolbar-row diary-toolbar-filters">
-                  <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search any word" aria-label="Search memories by title, text, or author name" />
+                <div className="diary-toolbar-filters" role="group" aria-label="Search and filters">
+                  <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search entries" aria-label="Search memories by title, text, or author name" />
                   <div className="diary-filter-controls">
                     <select className="input diary-control diary-author-filter" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
                       <option value="all">Both authors</option>
                       <option value="me">My entries</option>
                       {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                     </select>
-                    <label className="diary-blank-toggle"><input type="checkbox" checked={!showBlankDays} onChange={(event) => setShowBlankDays(!event.target.checked)} /> Only show written days</label>
+                    <label className="diary-blank-toggle"><input type="checkbox" checked={!showBlankDays} onChange={(event) => setShowBlankDays(!event.target.checked)} /> Written days only</label>
                   </div>
                 </div>
               </div>
@@ -1155,9 +1153,9 @@ export function DiaryApp() {
                 </div>
               </div>
               <nav className="diary-page-navigation" aria-label="Browse diary dates">
-                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}>← Previous</button>
-                  <button type="button" className="btn btn-soft" onClick={shareDay} disabled={!selectedBookDate}>Share day</button>
-                  <button type="button" className="btn btn-soft" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry →" : "Next →"}</button>
+                  <button type="button" className="diary-page-turn" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}><span className="diary-page-turn-arrow" aria-hidden="true">‹</span> Previous</button>
+                  <button type="button" className="diary-share-day" onClick={shareDay} disabled={!selectedBookDate} aria-label="Copy link to this diary day">Copy link</button>
+                  <button type="button" className="diary-page-turn diary-page-turn-next" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry" : "Next"} <span className="diary-page-turn-arrow" aria-hidden="true">›</span></button>
               </nav>
               <p className="text-center text-xs text-zinc-600" role="status">
                 {shareFeedback?.date === selectedBookDate ? shareFeedback.message : ""}
