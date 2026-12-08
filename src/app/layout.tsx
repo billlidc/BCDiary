@@ -11,6 +11,10 @@ const pressStart = Press_Start_2P({
 export const metadata: Metadata = {
   title: "Our Cozy Diary",
   description: "A minimalist shared diary for two.",
+  appleWebApp: {
+    capable: true,
+    title: "BC日记",
+  },
 };
 
 export default function RootLayout({
