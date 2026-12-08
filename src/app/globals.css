@@ -349,6 +349,14 @@ h1, h2, h3, h4, .diary-cover-title {
 .diary-mobile-tabs { display: none; }
 .diary-layout { display: flex; flex-direction: column; }
 .diary-topbar { order: 0; box-shadow: 0 3px 10px rgba(55, 36, 50, .08); }
+.diary-topbar.diary-topbar-with-inbox { position: relative; padding-inline-end: 4rem; }
+.diary-inbox { position: absolute; inset-block-start: .85rem; inset-inline-end: .85rem; z-index: 5; }
+.diary-inbox .diary-inbox-toggle { position: relative; display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: .45rem; }
+.diary-inbox-count { position: absolute; inset-block-start: -.4rem; inset-inline-end: -.4rem; min-width: 1.15rem; padding: .1rem .25rem; border-radius: 999px; background: #a12550; color: #fff; text-align: center; font: 700 .72rem/1.2 var(--content-font); }
+.diary-inbox-panel { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .5rem); width: min(17rem, calc(100vw - 3.5rem)); max-height: 55vh; overflow: auto; padding: .75rem; border: 1px solid #d9c6a5; border-radius: 6px; background: #fff; box-shadow: 0 6px 18px #30213b24; font: 400 .9rem/1.5 var(--content-font); }
+.diary-inbox-panel li button { display: grid; width: 100%; padding: .45rem 0; border-bottom: 1px solid #eee; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.diary-inbox-panel time { color: #666; font-size: .78rem; }
+.diary-inbox-read { margin-top: .6rem; color: #831843; text-decoration: underline; cursor: pointer; }
 .diary-topbar-avatar { width: 52px; height: 52px; min-width: 52px; min-height: 52px; }
 .diary-book-section { order: 1; }
 .diary-add-panel { order: 2; }

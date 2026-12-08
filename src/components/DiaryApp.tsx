@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabaseClient";
 import type { Entry, Profile } from "@/lib/types";
 import { EntryInteractions } from "./EntryInteractions";
 import { DiaryPhotoGallery, DiaryPhotoPicker } from "./DiaryPhotos";
+import { DiaryInbox } from "./DiaryInbox";
 import { LoginScreen } from "./LoginScreen";
 
 const defaultMemorableDates = [
@@ -265,9 +266,11 @@ export function DiaryApp() {
     }
   }
 
-  const loadEntries = useCallback(async () => {
-    setLoadingEntries(true);
-    setError(null);
+  const loadEntries = useCallback(async (quiet = false) => {
+    if (!quiet) {
+      setLoadingEntries(true);
+      setError(null);
+    }
     const { data, error: fetchError } = await supabase
       .from("entries")
       .select("*")
@@ -275,13 +278,14 @@ export function DiaryApp() {
       .order("created_at", { ascending: false });
 
     if (fetchError) {
+      if (quiet) return;
       setError(fetchError.message);
       setLoadingEntries(false);
       return;
     }
 
     setEntries((data as Entry[]) ?? []);
-    setLoadingEntries(false);
+    if (!quiet) setLoadingEntries(false);
   }, []);
 
   const loadProfiles = useCallback(async () => {
@@ -591,6 +595,19 @@ export function DiaryApp() {
   }, [loadEntries, loadProfiles]);
 
   useEffect(() => {
+    if (!userId || blockedUser) return;
+    function refreshUpdates() {
+      if (document.visibilityState === "visible") void loadEntries(true);
+    }
+    const timer = window.setInterval(refreshUpdates, 30_000);
+    window.addEventListener("focus", refreshUpdates);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshUpdates);
+    };
+  }, [blockedUser, loadEntries, userId]);
+
+  useEffect(() => {
     if (addMemoryTextareaRef.current) {
       autoResizeTextarea(addMemoryTextareaRef.current);
     }
@@ -898,7 +915,11 @@ export function DiaryApp() {
   return (
     <main className="pixel-bg min-h-screen p-5 md:p-10">
       <section className="max-w-4xl lg:max-w-6xl mx-auto diary-layout">
-        <header className="card diary-topbar p-3 md:p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <header className="card diary-topbar diary-topbar-with-inbox p-3 md:p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          {userId && <DiaryInbox key={userId} userId={userId} entries={entries} ready={!loadingEntries && !error} onOpenDay={(date, authorId) => {
+            openActivityDate(date, true, false);
+            setMobileBookAuthor(authorId);
+          }} />}
           <div className="flex items-center gap-3">
             <div className="avatar-box diary-topbar-avatar">
               {welcomeAvatar ? (
