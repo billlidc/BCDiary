@@ -9,8 +9,9 @@ const pressStart = Press_Start_2P({
 });
 
 export const metadata: Metadata = {
-  title: "Our Cozy Diary",
+  title: "BC Diary",
   description: "A minimalist shared diary for two.",
+  icons: { icon: "/apple-icon.png" },
   appleWebApp: {
     capable: true,
     title: "BC日记",
