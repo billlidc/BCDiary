@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, TouchEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { diaryDisplayName, displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
-import { removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryPhotos";
+import { diaryPhotos, removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryPhotos";
 import { supabase } from "@/lib/supabaseClient";
 import type { Entry, Profile } from "@/lib/types";
 import { EntryInteractions } from "./EntryInteractions";
 import { DiaryPhotoGallery, DiaryPhotoPicker } from "./DiaryPhotos";
 import { DiaryInbox } from "./DiaryInbox";
+import { DiaryProfileEditor } from "./DiaryProfileEditor";
 import { LoginScreen } from "./LoginScreen";
 
 const defaultMemorableDates = [
@@ -179,6 +180,7 @@ export function DiaryApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [profilesById, setProfilesById] = useState<Record<string, Profile>>({});
+  const [showProfile, setShowProfile] = useState(false);
   const [showAddMemory, setShowAddMemory] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -297,10 +299,12 @@ export function DiaryApp() {
       return;
     }
 
-    const nextMap: Record<string, Profile> = {};
-    for (const profile of (data as Profile[]) ?? []) {
-      nextMap[profile.user_id] = profile;
-    }
+    const profiles = await Promise.all(((data as Profile[]) ?? []).map(async (profile) => {
+      if (!profile.avatar_path) return profile;
+      const { data: photo } = await diaryPhotos.createSignedUrl(profile.avatar_path, 3600);
+      return { ...profile, avatar_url: photo?.signedUrl ?? null };
+    }));
+    const nextMap = Object.fromEntries(profiles.map((profile) => [profile.user_id, profile]));
     setProfilesById(nextMap);
   }, []);
 
@@ -351,6 +355,7 @@ export function DiaryApp() {
     setSession(null);
     setEntries([]);
     setProfilesById({});
+    setShowProfile(false);
     setShowAddMemory(false);
     setAddPhotoFiles([]);
     setAddSaveError(null);
@@ -790,6 +795,15 @@ export function DiaryApp() {
     });
   }
 
+  function openRandomMemory() {
+    const dates = [...authorsByDate.keys()].filter((date) => date !== selectedBookDate && date <= toLocalDateInputValue(new Date()));
+    if (!dates.length) return;
+    const date = dates[Math.floor(Math.random() * dates.length)];
+    openActivityDate(date, true, false);
+    const authors = authorsByDate.get(date);
+    if (userId && !authors?.has(userId)) setMobileBookAuthor(authors?.values().next().value ?? null);
+  }
+
   async function shareDay() {
     if (!selectedBookDate) return;
     const url = new URL(window.location.pathname, window.location.origin);
@@ -915,13 +929,11 @@ export function DiaryApp() {
   return (
     <main className="pixel-bg min-h-screen p-5 md:p-10">
       <section className="max-w-4xl lg:max-w-6xl mx-auto diary-layout">
-        <header className="card diary-topbar diary-topbar-with-inbox p-3 md:p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          {userId && <DiaryInbox key={userId} userId={userId} entries={entries} ready={!loadingEntries && !error} onOpenDay={(date, authorId) => {
-            openActivityDate(date, true, false);
-            setMobileBookAuthor(authorId);
-          }} />}
-          <div className="flex items-center gap-3">
-            <div className="avatar-box diary-topbar-avatar">
+        <header className="card diary-topbar diary-topbar-with-inbox p-3 md:p-4">
+          <button type="button" className="btn btn-soft diary-profile-toggle" aria-label="Edit profile" aria-expanded={showProfile} onClick={() => {
+            if (userId && (currentProfile || !loadingEntries)) setShowProfile(true);
+          }}>
+            <span className="avatar-box diary-topbar-avatar">
               {welcomeAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -931,25 +943,31 @@ export function DiaryApp() {
               ) : (
                 <span>{initialsFromName(welcomeName)}</span>
               )}
-            </div>
-            <div>
-            <h1 className="text-lg md:text-xl font-semibold text-zinc-800">
-              {welcomeName}
-            </h1>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="btn btn-primary"
-              onClick={() => openAddMemory()}
-            >
-              + Add memory
+            </span>
+            <span className="diary-profile-name">{welcomeName}<small>Edit profile</small></span>
+          </button>
+          <div className="diary-profile-actions">
+            <button type="button" className="btn btn-soft diary-surprise-button" onClick={openRandomMemory}
+              disabled={![...authorsByDate.keys()].some((date) => date !== selectedBookDate && date <= toLocalDateInputValue(new Date()))}>
+              Random memory
             </button>
-            <button className="btn btn-soft" onClick={signOut} disabled={savingEntry || savingEdit}>
-              Sign out
-            </button>
+          {userId && <DiaryInbox key={userId} userId={userId} entries={entries} ready={!loadingEntries && !error} onOpenDay={(date, authorId) => {
+            openActivityDate(date, true, false);
+            setMobileBookAuthor(authorId);
+          }} />}
           </div>
         </header>
+        {showProfile && userId && (
+          <DiaryProfileEditor key={userId} userId={userId} name={welcomeName} avatar={welcomeAvatar} profile={currentProfile}
+            onSave={(profile) => {
+              setProfilesById((current) => ({ ...current, [profile.user_id]: profile }));
+              setShowProfile(false);
+            }}
+            onClose={() => setShowProfile(false)}
+            onSignOut={signOut}
+            canSignOut={!savingEntry && !savingEdit}
+          />
+        )}
 
         {showAddMemory ? (
           <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
@@ -1111,7 +1129,9 @@ export function DiaryApp() {
                   <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
                   <div className="diary-date-controls">
                     <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => chooseBookDate(event.target.value)} />
-                    <button className="btn btn-soft" type="button" onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>Today</button>
+                    <button className="btn btn-soft diary-today-button" type="button" aria-current={isTodayPage ? "date" : undefined} onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>
+                      {isTodayPage ? <><span lang="zh-CN">今天</span> TODAY</> : "Today"}
+                    </button>
                   </div>
                 </div>
                 <div className="diary-toolbar-row diary-toolbar-filters">
@@ -1128,9 +1148,6 @@ export function DiaryApp() {
               </div>
               <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
                 <div className="diary-date-label" lang={selectedBookDate ? "zh-CN" : undefined}>
-                  {isTodayPage && (
-                    <p className="diary-today-badge">今天 <span lang="en">TODAY</span></p>
-                  )}
                   <h3>{selectedBookDate ? formatChineseDate(selectedBookDate) : "Choose a date"}</h3>
                   {selectedBookDate && (
                     <p className="diary-weekday">{chineseWeekdayFormat.format(parseDateOnlyAsLocal(selectedBookDate))}</p>
