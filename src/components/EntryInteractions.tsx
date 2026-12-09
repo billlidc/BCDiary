@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent } from "react";
 import { diaryDisplayName } from "@/lib/auth";
 import { supabase } from "@/lib/supabaseClient";
 import type { Comment } from "@/lib/types";
@@ -10,7 +10,6 @@ type EntryInteractionsProps = {
   entryId: string;
   userId: string;
   displayName: string;
-  editAction?: ReactNode;
 };
 
 function formatCommentTime(value: string): string {
@@ -26,7 +25,6 @@ export function EntryInteractions({
   entryId,
   userId,
   displayName,
-  editAction,
 }: EntryInteractionsProps) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentInput, setCommentInput] = useState("");
@@ -96,7 +94,6 @@ export function EntryInteractions({
 
   return (
     <div className="mt-3 space-y-3">
-      {editAction ? <div className="diary-entry-actions">{editAction}</div> : null}
       <section className="diary-comments" aria-label="Comments">
         <h5 className="diary-comments-heading">Comments</h5>
         {comments.length > 0 ? (

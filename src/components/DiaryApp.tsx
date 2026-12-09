@@ -8,7 +8,7 @@ import { diaryPhotos, removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryP
 import { supabase } from "@/lib/supabaseClient";
 import type { Entry, Profile } from "@/lib/types";
 import { EntryInteractions } from "./EntryInteractions";
-import { DiaryPhotoGallery, DiaryPhotoPicker } from "./DiaryPhotos";
+import { DiaryPhotoGallery, DiaryPhotoPicker, DiaryQuickPhotoPicker } from "./DiaryPhotos";
 import { DiaryInbox } from "./DiaryInbox";
 import { DiaryProfileEditor } from "./DiaryProfileEditor";
 import { LoginScreen } from "./LoginScreen";
@@ -360,6 +360,34 @@ export function DiaryApp() {
     setAddPhotoFiles([]);
     setAddSaveError(null);
     cancelEdit();
+  }
+
+  async function appendEntryPhotos(entry: Entry, files: File[]) {
+    const authorId = session?.user.id;
+    if (!authorId || entry.author_id !== authorId) throw new Error("Only the author can add photos.");
+
+    const originalPaths = entry.photo_paths ?? [];
+    let uploaded: string[] = [];
+    try {
+      uploaded = await uploadDiaryPhotos(files, authorId);
+      const { data: updated, error: updateError } = await supabase
+        .from("entries")
+        .update({ photo_paths: [...originalPaths, ...uploaded] })
+        .eq("id", entry.id)
+        .eq("author_id", authorId)
+        .eq("photo_paths", `{${originalPaths.join(",")}}`)
+        .select("photo_paths, updated_at")
+        .maybeSingle();
+      if (updateError) throw new Error(updateError.message);
+      if (!updated) {
+        await loadEntries(true);
+        throw new Error("The memory changed while photos were uploading. Choose the photos again.");
+      }
+      setEntries((current) => current.map((item) => item.id === entry.id ? { ...item, ...updated } : item));
+    } catch (err) {
+      await removeUnusedPhotos(uploaded);
+      throw err;
+    }
   }
 
   function startEdit(entry: Entry) {
@@ -821,12 +849,22 @@ export function DiaryApp() {
     setSelectedBookDate(date);
   }
 
-  function shiftBookDate(direction: -1 | 1) {
+  function shiftBookDate(direction: -1 | 1, fromBottom = false) {
     if (!selectedBookDate) return;
+    function turnTo(date: string) {
+      setSelectedBookDate(date);
+      if (fromBottom) {
+        window.requestAnimationFrame(() => {
+          bookHeadingRef.current?.scrollIntoView({ block: "start" });
+          bookHeadingRef.current?.focus({ preventScroll: true });
+        });
+      }
+    }
+
     if (showBlankDays) {
       const next = parseDateOnlyAsLocal(selectedBookDate);
       next.setDate(next.getDate() + direction);
-      setSelectedBookDate(toLocalDateInputValue(next));
+      turnTo(toLocalDateInputValue(next));
       return;
     }
     const index = bookDates.indexOf(selectedBookDate);
@@ -840,7 +878,7 @@ export function DiaryApp() {
       const neighbor = direction > 0
         ? bookDates.find((date) => date > selectedBookDate)
         : [...bookDates].reverse().find((date) => date < selectedBookDate);
-      if (neighbor) setSelectedBookDate(neighbor);
+      if (neighbor) turnTo(neighbor);
       else if (direction > 0) {
         const today = toLocalDateInputValue(new Date());
         setSelectedBookDate(today);
@@ -849,7 +887,22 @@ export function DiaryApp() {
       return;
     }
     const nextIndex = index + direction;
-    if (nextIndex >= 0 && nextIndex < bookDates.length) setSelectedBookDate(bookDates[nextIndex]);
+    if (nextIndex >= 0 && nextIndex < bookDates.length) turnTo(bookDates[nextIndex]);
+  }
+
+  function renderPageNavigation(fromBottom = false) {
+    const opensNewEntry = !showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1;
+    return (
+      <nav className="diary-page-navigation" aria-label={fromBottom ? "Browse diary dates from the bottom" : "Browse diary dates"}>
+        <button type="button" className="diary-page-turn" onClick={() => shiftBookDate(-1, fromBottom)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}>
+          <span className="diary-page-turn-arrow" aria-hidden="true">‹</span> Previous
+        </button>
+        {!fromBottom ? <button type="button" className="diary-share-day" onClick={shareDay} disabled={!selectedBookDate} aria-label="Copy link to this diary day">Copy link</button> : null}
+        <button type="button" className="diary-page-turn diary-page-turn-next" onClick={() => shiftBookDate(1, fromBottom)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>
+          {opensNewEntry ? "New entry" : "Next"} <span className="diary-page-turn-arrow" aria-hidden="true">›</span>
+        </button>
+      </nav>
+    );
   }
 
   function buildExportBaseFilename(): string {
@@ -1152,11 +1205,7 @@ export function DiaryApp() {
                   )}
                 </div>
               </div>
-              <nav className="diary-page-navigation" aria-label="Browse diary dates">
-                  <button type="button" className="diary-page-turn" onClick={() => shiftBookDate(-1)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}><span className="diary-page-turn-arrow" aria-hidden="true">‹</span> Previous</button>
-                  <button type="button" className="diary-share-day" onClick={shareDay} disabled={!selectedBookDate} aria-label="Copy link to this diary day">Copy link</button>
-                  <button type="button" className="diary-page-turn diary-page-turn-next" onClick={() => shiftBookDate(1)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>{!showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1 ? "New entry" : "Next"} <span className="diary-page-turn-arrow" aria-hidden="true">›</span></button>
-              </nav>
+              {renderPageNavigation()}
               <p className="text-center text-xs text-zinc-600" role="status">
                 {shareFeedback?.date === selectedBookDate ? shareFeedback.message : ""}
               </p>
@@ -1185,6 +1234,24 @@ export function DiaryApp() {
                     {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" key={entry.id}>
                       {editingEntryId === entry.id ? renderEditForm(entry) : <>
                         <div
+                          className="diary-entry-actions diary-reading-actions mb-3"
+                          tabIndex={entry.author_id !== userId ? 0 : undefined}
+                          aria-describedby={entry.author_id !== userId ? `entry-permission-${entry.id}` : undefined}
+                        >
+                          <DiaryQuickPhotoPicker count={entry.photo_paths?.length ?? 0} disabled={savingEdit || entry.author_id !== userId} onAdd={(files) => appendEntryPhotos(entry, files)} />
+                          <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} disabled={savingEdit || entry.author_id !== userId} aria-label={`Edit ${entry.title}`}>
+                            Edit
+                          </button>
+                          <button className="btn btn-soft text-rose-700" type="button" onClick={() => deleteEntry(entry)} disabled={savingEdit || entry.author_id !== userId} aria-label={`Delete entry ${entry.title}`}>
+                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete entry"}
+                          </button>
+                          {entry.author_id !== userId ? (
+                            <span id={`entry-permission-${entry.id}`} role="tooltip" className="diary-entry-permission">
+                              Only {authorName} can edit this entry, add photos, or delete it.
+                            </span>
+                          ) : null}
+                        </div>
+                        <div
                           className={entry.author_id === userId ? "diary-memory-copy is-editable" : "diary-memory-copy"}
                           onDoubleClick={entry.author_id === userId ? () => startEdit(entry) : undefined}
                           onTouchEnd={(event) => handleEntryTouchEnd(event, entry)}
@@ -1201,16 +1268,6 @@ export function DiaryApp() {
                             entryId={entry.id}
                             userId={userId}
                             displayName={welcomeName}
-                            editAction={entry.author_id === userId ? (
-                              <>
-                                <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} disabled={savingEdit} aria-label={`Edit ${entry.title}`}>
-                                  Edit
-                                </button>
-                                <button className="btn btn-soft text-rose-700" type="button" onClick={() => deleteEntry(entry)} disabled={savingEdit} aria-label={`Delete entry ${entry.title}`}>
-                                  {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete entry"}
-                                </button>
-                              </>
-                            ) : null}
                           />
                         ) : null}
                       </>}
@@ -1233,6 +1290,7 @@ export function DiaryApp() {
                   </article>;
                 })}
               </div>
+              {renderPageNavigation(true)}
               <div className="diary-book-footer">
                 <span>
                   {bookDates.length} {bookDates.length === 1 ? "written day" : "written days"},{" "}

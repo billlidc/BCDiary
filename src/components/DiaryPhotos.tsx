@@ -3,6 +3,57 @@
 import { useEffect, useRef, useState } from "react";
 import { diaryPhotos, maxPhotosPerMemory, photoFileError } from "@/lib/diaryPhotos";
 
+const photoAccept = "image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.heic,.heif";
+
+export function DiaryQuickPhotoPicker({ count, disabled, onAdd }: {
+  count: number;
+  disabled: boolean;
+  onAdd: (files: File[]) => Promise<void>;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const limitReached = count >= maxPhotosPerMemory;
+  const unavailable = disabled || uploading || limitReached;
+
+  return (
+    <div className="diary-photo-picker">
+      <button type="button" className="btn btn-primary" disabled={unavailable} onClick={() => input.current?.click()}>
+        {uploading ? "Adding photos…" : "Add photos"}
+      </button>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        accept={photoAccept}
+        multiple
+        disabled={unavailable}
+        onChange={async (event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (!files.length) return;
+          const validationError = files.map(photoFileError).find(Boolean);
+          if (validationError || count + files.length > maxPhotosPerMemory) {
+            setError(validationError || `Choose up to ${maxPhotosPerMemory} photos per memory.`);
+            return;
+          }
+          setError("");
+          setUploading(true);
+          try {
+            await onAdd(files);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Unable to add photos.");
+          } finally {
+            setUploading(false);
+          }
+        }}
+      />
+      {limitReached && !disabled ? <span className="diary-photo-count">Photo limit reached</span> : null}
+      {error ? <p className="text-xs text-rose-700" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 function LocalPhoto({ file }: { file: File }) {
   const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -82,7 +133,7 @@ export function DiaryPhotoPicker({ savedPaths = [], files, onFilesChange, onRemo
         <input
           className="sr-only"
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.heic,.heif"
+          accept={photoAccept}
           multiple
           disabled={disabled || total >= maxPhotosPerMemory}
           onChange={(event) => {
