@@ -71,6 +71,8 @@ Run this once:
 
 This creates a `comments` table so you can leave notes on each other's memories.
 
+Run `supabase/comments_add_annotations.sql` after creating the comments table to enable shared highlights and comments on selected passages. Existing comments are preserved.
+
 ## 3.4) Enable drafts
 
 Run this once:

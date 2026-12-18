@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, TouchEvent } from "react";
+import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { diaryDisplayName, displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
 import { diaryPhotos, removeUnusedPhotos, uploadDiaryPhotos } from "@/lib/diaryPhotos";
@@ -258,7 +258,6 @@ export function DiaryApp() {
   const addMemorySectionRef = useRef<HTMLElement | null>(null);
   const bookHeadingRef = useRef<HTMLDivElement | null>(null);
   const writeMemoryButtonRef = useRef<HTMLButtonElement | null>(null);
-  const lastEntryTouchRef = useRef<{ entryId: string; at: number } | null>(null);
 
   const userEmail = session?.user?.email ?? null;
   const userId = session?.user?.id ?? null;
@@ -440,19 +439,6 @@ export function DiaryApp() {
     setEditPhotoFiles([]);
     setEditSaveError(null);
     setError(null);
-  }
-
-  function handleEntryTouchEnd(event: TouchEvent<HTMLDivElement>, entry: Entry) {
-    if (entry.author_id !== userId) return;
-    const now = Date.now();
-    const previousTap = lastEntryTouchRef.current;
-    if (previousTap?.entryId === entry.id && now - previousTap.at < 450) {
-      event.preventDefault();
-      lastEntryTouchRef.current = null;
-      startEdit(entry);
-      return;
-    }
-    lastEntryTouchRef.current = { entryId: entry.id, at: now };
   }
 
   function cancelEdit() {
@@ -1291,24 +1277,18 @@ export function DiaryApp() {
                             </span>
                           ) : null}
                         </div>
-                        <div
-                          className={entry.author_id === userId ? "diary-memory-copy is-editable" : "diary-memory-copy"}
-                          onDoubleClick={entry.author_id === userId ? () => startEdit(entry) : undefined}
-                          onTouchEnd={(event) => handleEntryTouchEnd(event, entry)}
-                        >
-                          <h4>{highlightSearchMatches(entry.title, searchPattern)}</h4>
-                          <p className="diary-content-text whitespace-pre-wrap" lang="zh-CN">{highlightSearchMatches(entry.content, searchPattern)}</p>
-                        </div>
-                        {entry.updated_at && hasBeenEdited(entry) ? (
-                          <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>
-                        ) : null}
-                        {entry.photo_paths?.length ? <DiaryPhotoGallery paths={entry.photo_paths} /> : null}
                         {userId ? (
                           <EntryInteractions
-                            entryId={entry.id}
+                            entry={entry}
                             userId={userId}
                             displayName={welcomeName}
-                          />
+                            searchPattern={searchPattern}
+                          >
+                            {entry.updated_at && hasBeenEdited(entry) ? (
+                              <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>
+                            ) : null}
+                            {entry.photo_paths?.length ? <DiaryPhotoGallery paths={entry.photo_paths} /> : null}
+                          </EntryInteractions>
                         ) : null}
                       </>}
                     </div>) : (

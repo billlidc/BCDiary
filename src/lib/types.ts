@@ -27,4 +27,13 @@ export type Comment = {
   author_name: string;
   content: string;
   created_at: string;
+  annotation?: DiaryAnnotation | null;
+};
+
+export type DiaryAnnotation = {
+  kind: "highlight" | "comment";
+  field: "title" | "content";
+  start: number;
+  end: number;
+  quote: string;
 };
