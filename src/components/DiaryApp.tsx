@@ -44,6 +44,44 @@ function ActivityHeart() {
   );
 }
 
+function DiaryBookLoading({ isToday }: { isToday: boolean }) {
+  return (
+    <div className="diary-book diary-book-loading" data-today={isToday || undefined} role="status">
+      <div className="diary-toolbar" aria-hidden="true">
+        <div className="diary-loading-bar diary-loading-toolbar-block" />
+        <div className="diary-loading-bar diary-loading-toolbar-block" />
+      </div>
+      <div className="diary-spread-heading">
+        <p>Loading memories…</p>
+      </div>
+      <div className="diary-page-navigation" aria-hidden="true">
+        <div className="diary-loading-bar diary-loading-nav-block" />
+        <div className="diary-loading-bar diary-loading-nav-block" />
+      </div>
+      <div className="diary-mobile-tabs" aria-hidden="true">
+        <div className="diary-loading-bar" />
+        <div className="diary-loading-bar" />
+      </div>
+      <div className="diary-spread" aria-hidden="true">
+        {[0, 1].map((page) => (
+          <div className={`diary-page${page === 0 ? " is-mobile-active" : ""}`} key={page}>
+            <div className="diary-page-author">
+              <div className="diary-author-avatar diary-loading-bar" />
+            </div>
+            <div className="diary-loading-lines">
+              <div className="diary-loading-bar diary-loading-title" />
+              <div className="diary-loading-bar" />
+              <div className="diary-loading-bar" />
+              <div className="diary-loading-bar" />
+              <div className="diary-loading-bar" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const activityMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
 const activityDayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 
@@ -1165,7 +1203,7 @@ export function DiaryApp() {
 
         <section className="diary-book-section mt-4 space-y-4">
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
-          {loadingEntries ? <p className="text-zinc-500">Loading memories...</p> : !bookOpen ? (
+          {!bookOpen ? (
             <button type="button" className="diary-cover" onClick={() => {
               setSelectedBookDate(toLocalDateInputValue(new Date()));
               setBookOpen(true);
@@ -1175,6 +1213,8 @@ export function DiaryApp() {
               <span className="diary-cover-note" lang="zh-CN">始于 <time dateTime="2024-10-09">2024/10/09</time></span>
               <span className="diary-cover-open">Open the diary <span aria-hidden="true">→</span></span>
             </button>
+          ) : loadingEntries ? (
+            <DiaryBookLoading isToday={isTodayPage} />
           ) : (
             <div className="diary-book" data-today={isTodayPage || undefined}>
               <div className="diary-toolbar">
