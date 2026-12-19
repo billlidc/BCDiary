@@ -11,6 +11,8 @@ import { EntryInteractions } from "./EntryInteractions";
 import { DiaryPhotoGallery, DiaryPhotoPicker, DiaryQuickPhotoPicker } from "./DiaryPhotos";
 import { DiaryInbox } from "./DiaryInbox";
 import { DiaryProfileEditor } from "./DiaryProfileEditor";
+import { DiaryStatistics } from "./DiaryStatistics";
+import { summarizeDiary } from "@/lib/diaryStatistics";
 import { LoginScreen } from "./LoginScreen";
 
 const defaultMemorableDates = [
@@ -310,20 +312,32 @@ export function DiaryApp() {
       setLoadingEntries(true);
       setError(null);
     }
-    const { data, error: fetchError } = await supabase
-      .from("entries")
-      .select("*")
-      .order("memory_date", { ascending: false })
-      .order("created_at", { ascending: false });
+    const allEntries: Entry[] = [];
+    const pageSize = 500;
+    let total: number | null = null;
+    while (total === null || allEntries.length < total) {
+      const offset = allEntries.length;
+      const { data, count, error: fetchError } = await supabase
+        .from("entries")
+        .select("*", offset === 0 ? { count: "exact" } : undefined)
+        .order("memory_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + pageSize - 1);
 
-    if (fetchError) {
-      if (quiet) return;
-      setError(fetchError.message);
-      setLoadingEntries(false);
-      return;
+      if (fetchError) {
+        if (quiet) return;
+        setError(fetchError.message);
+        setLoadingEntries(false);
+        return;
+      }
+      const page = (data as Entry[]) ?? [];
+      if (count !== null) total = count;
+      allEntries.push(...page);
+      if (!page.length || (total === null && page.length < pageSize)) break;
     }
 
-    setEntries((data as Entry[]) ?? []);
+    setEntries(Array.from(new Map(allEntries.map((entry) => [entry.id, entry])).values()));
     if (!quiet) setLoadingEntries(false);
   }, []);
 
@@ -722,17 +736,11 @@ export function DiaryApp() {
     });
   }, [entries, authorFilter, userId, matchesSearch]);
 
-  const characterCount = useMemo(() => {
-    const segmenter = typeof Intl.Segmenter === "function"
-      ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-      : null;
-    return filteredEntries.reduce((total, entry) => {
-      const characters = segmenter ? segmenter.segment(entry.content) : entry.content;
-      const iterator = characters[Symbol.iterator]();
-      while (!iterator.next().done) total += 1;
-      return total;
-    }, 0);
-  }, [filteredEntries]);
+  const statistics = useMemo(() => summarizeDiary(entries), [entries]);
+  const characterCount = useMemo(
+    () => filteredEntries.reduce((total, entry) => total + (statistics.characterCounts.get(entry.id) ?? 0), 0),
+    [filteredEntries, statistics],
+  );
 
   const filteredDrafts = useMemo(() => {
     if (authorFilter !== "all" && authorFilter !== "me") return [];
@@ -1046,147 +1054,6 @@ export function DiaryApp() {
           />
         )}
 
-        {showAddMemory ? (
-          <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
-            <h2 className="text-lg font-medium text-zinc-800">
-              Add a new memory
-            </h2>
-            <form className="mt-4 space-y-4" onSubmit={addMemory}>
-              <label className="block text-sm text-zinc-700">
-                Date
-                <input
-                  type="date"
-                  className="input mt-1"
-                  value={memoryDate}
-                  onChange={(event) => {
-                    setMemoryDate(event.target.value);
-                    saveUnfinishedMemory(title, content, event.target.value);
-                  }}
-                  required
-                />
-              </label>
-              <label className="block text-sm text-zinc-700">
-                Title
-                <input
-                  className="input diary-content-text mt-1"
-                  value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                    saveUnfinishedMemory(event.target.value, content, memoryDate);
-                  }}
-                  placeholder="A sweet little headline"
-                  required
-                />
-              </label>
-              <label className="block text-sm text-zinc-700">
-                Memory
-                <textarea
-                  ref={addMemoryTextareaRef}
-                  className="input diary-content-text diary-add-memory-textarea mt-1 resize-none overflow-hidden"
-                  rows={4}
-                  value={content}
-                  onChange={(event) => {
-                    setContent(event.target.value);
-                    saveUnfinishedMemory(title, event.target.value, memoryDate);
-                  }}
-                  onInput={(event) => autoResizeTextarea(event.currentTarget)}
-                  placeholder="What happened today?"
-                  required
-                />
-              </label>
-              <DiaryPhotoPicker files={addPhotoFiles} onFilesChange={setAddPhotoFiles} disabled={savingEntry} />
-              <p className="text-xs text-zinc-600">Unfinished text is saved on this device. Save draft to access it from another device.</p>
-              {addSaveError ? <p className="text-sm text-rose-700" role="alert">{addSaveError}</p> : null}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="submit"
-                  value="publish"
-                  className="btn btn-primary"
-                  disabled={savingEntry}
-                >
-                  {savingEntry ? "Saving..." : "Publish"}
-                </button>
-                <button
-                  type="submit"
-                  value="draft"
-                  className="btn btn-soft"
-                  disabled={savingEntry}
-                >
-                  {savingEntry ? "Saving..." : "Save draft"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-soft"
-                  onClick={() => setShowAddMemory(false)}
-                  disabled={savingEntry}
-                >
-                  Close
-                </button>
-              </div>
-            </form>
-          </section>
-        ) : null}
-
-        {authorFilter === "all" || authorFilter === "me" ? (
-          <section className="diary-drafts-panel card p-5 md:p-6 mt-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-medium text-zinc-800">My drafts</h2>
-                <p className="text-[10px] text-zinc-500">
-                  Private to your account until published
-                </p>
-              </div>
-              {filteredDrafts.length > 0 ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={publishAllDrafts}
-                  disabled={savingEdit || Boolean(editingEntryId)}
-                >
-                  {draftActionLoading === "publish-all" ? "Publishing..." : `Publish all shown (${filteredDrafts.length})`}
-                </button>
-              ) : null}
-            </div>
-            {draftActionError ? <p className="mt-3 text-sm text-rose-700" role="alert">{draftActionError}</p> : null}
-            {filteredDrafts.length ? (
-              <ul className="mt-4 space-y-3">
-                {filteredDrafts.map((entry) => (
-                  <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
-                    <p className="text-xs uppercase tracking-wide text-amber-600">
-                      Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
-                    </p>
-                    {editingEntryId === entry.id ? renderEditForm(entry) : (
-                      <>
-                        <h3 className="mt-1 text-base font-medium text-zinc-800">
-                          {highlightSearchMatches(entry.title, searchPattern)}
-                        </h3>
-                        <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
-                          {highlightSearchMatches(entry.content, searchPattern)}
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
-                            Edit draft
-                          </button>
-                          <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
-                            {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
-                          </button>
-                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteEntry(entry)} disabled={savingEdit}>
-                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-4 text-sm text-zinc-500">
-                {searchKeyword ? "No drafts match your search." : "No drafts yet. Save an entry as a draft to keep it private until you’re ready to publish."}
-              </p>
-            )}
-          </section>
-        ) : null}
-
         <section className="diary-book-section mt-4 space-y-4">
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           {!bookOpen ? (
@@ -1257,7 +1124,7 @@ export function DiaryApp() {
                       <DiaryAuthorAvatar name={authorName} url={profilesById[authorId]?.avatar_url} />
                       <span className="diary-author-name">{authorName}</span>
                     </div>
-                    {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" key={entry.id}>
+                    {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" id={`diary-memory-${entry.id}`} tabIndex={-1} key={entry.id}>
                       {editingEntryId === entry.id ? renderEditForm(entry) : <>
                         <div
                           className="diary-entry-actions diary-reading-actions mb-3"
@@ -1415,6 +1282,159 @@ export function DiaryApp() {
             </section>
           )}
         </section>
+
+        {showAddMemory ? (
+          <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
+            <h2 className="text-lg font-medium text-zinc-800">
+              Add a new memory
+            </h2>
+            <form className="mt-4 space-y-4" onSubmit={addMemory}>
+              <label className="block text-sm text-zinc-700">
+                Date
+                <input
+                  type="date"
+                  className="input mt-1"
+                  value={memoryDate}
+                  onChange={(event) => {
+                    setMemoryDate(event.target.value);
+                    saveUnfinishedMemory(title, content, event.target.value);
+                  }}
+                  required
+                />
+              </label>
+              <label className="block text-sm text-zinc-700">
+                Title
+                <input
+                  className="input diary-content-text mt-1"
+                  value={title}
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    saveUnfinishedMemory(event.target.value, content, memoryDate);
+                  }}
+                  placeholder="A sweet little headline"
+                  required
+                />
+              </label>
+              <label className="block text-sm text-zinc-700">
+                Memory
+                <textarea
+                  ref={addMemoryTextareaRef}
+                  className="input diary-content-text diary-add-memory-textarea mt-1 resize-none overflow-hidden"
+                  rows={4}
+                  value={content}
+                  onChange={(event) => {
+                    setContent(event.target.value);
+                    saveUnfinishedMemory(title, event.target.value, memoryDate);
+                  }}
+                  onInput={(event) => autoResizeTextarea(event.currentTarget)}
+                  placeholder="What happened today?"
+                  required
+                />
+              </label>
+              <DiaryPhotoPicker files={addPhotoFiles} onFilesChange={setAddPhotoFiles} disabled={savingEntry} />
+              <p className="text-xs text-zinc-600">Unfinished text is saved on this device. Save draft to access it from another device.</p>
+              {addSaveError ? <p className="text-sm text-rose-700" role="alert">{addSaveError}</p> : null}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="submit"
+                  value="publish"
+                  className="btn btn-primary"
+                  disabled={savingEntry}
+                >
+                  {savingEntry ? "Saving..." : "Publish"}
+                </button>
+                <button
+                  type="submit"
+                  value="draft"
+                  className="btn btn-soft"
+                  disabled={savingEntry}
+                >
+                  {savingEntry ? "Saving..." : "Save draft"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-soft"
+                  onClick={() => setShowAddMemory(false)}
+                  disabled={savingEntry}
+                >
+                  Close
+                </button>
+              </div>
+            </form>
+          </section>
+        ) : null}
+
+        {authorFilter === "all" || authorFilter === "me" ? (
+          <section className="diary-drafts-panel card p-5 md:p-6 mt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-medium text-zinc-800">My drafts</h2>
+                <p className="text-[10px] text-zinc-500">
+                  Private to your account until published
+                </p>
+              </div>
+              {filteredDrafts.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={publishAllDrafts}
+                  disabled={savingEdit || Boolean(editingEntryId)}
+                >
+                  {draftActionLoading === "publish-all" ? "Publishing..." : `Publish all shown (${filteredDrafts.length})`}
+                </button>
+              ) : null}
+            </div>
+            {draftActionError ? <p className="mt-3 text-sm text-rose-700" role="alert">{draftActionError}</p> : null}
+            {filteredDrafts.length ? (
+              <ul className="mt-4 space-y-3">
+                {filteredDrafts.map((entry) => (
+                  <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
+                    <p className="text-xs uppercase tracking-wide text-amber-600">
+                      Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
+                    </p>
+                    {editingEntryId === entry.id ? renderEditForm(entry) : (
+                      <>
+                        <h3 className="mt-1 text-base font-medium text-zinc-800">
+                          {highlightSearchMatches(entry.title, searchPattern)}
+                        </h3>
+                        <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
+                          {highlightSearchMatches(entry.content, searchPattern)}
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
+                            Edit draft
+                          </button>
+                          <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
+                            {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
+                          </button>
+                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteEntry(entry)} disabled={savingEdit}>
+                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-sm text-zinc-500">
+                {searchKeyword ? "No drafts match your search." : "No drafts yet. Save an entry as a draft to keep it private until you’re ready to publish."}
+              </p>
+            )}
+          </section>
+        ) : null}
+
+        {!loadingEntries && (entries.length > 0 || !error) && (
+          <DiaryStatistics stats={statistics} authors={authorsInSpreadOrder.map((id) => ({ id, name: authorDisplayName(id, userId, welcomeName, profilesById, entries) }))} onOpenMemory={(entry) => {
+            openActivityDate(entry.memory_date, true, true);
+            setMobileBookAuthor(entry.author_id);
+            window.requestAnimationFrame(() => {
+              const target = document.getElementById(`diary-memory-${entry.id}`);
+              target?.scrollIntoView({ block: "start" });
+              target?.focus({ preventScroll: true });
+            });
+          }} />
+        )}
       </section>
     </main>
   );
