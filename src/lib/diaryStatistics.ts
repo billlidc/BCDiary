@@ -4,7 +4,7 @@ const graphemeSegmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
   : null;
 
-function countDiaryCharacters(text: string): number {
+export function countDiaryCharacters(text: string): number {
   let count = 0;
   const characters = graphemeSegmenter ? graphemeSegmenter.segment(text) : text;
   const iterator = characters[Symbol.iterator]();

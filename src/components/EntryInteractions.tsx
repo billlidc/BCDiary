@@ -13,6 +13,7 @@ type EntryInteractionsProps = {
   displayName: string;
   searchPattern: RegExp | null;
   children?: ReactNode;
+  reading?: { comments: boolean; highlights: boolean };
 };
 
 type SelectedText = Omit<DiaryAnnotation, "kind">;
@@ -36,7 +37,7 @@ function annotationRange(text: string, annotation: SelectedText) {
   return { start: movedStart, end: movedStart + quote.length };
 }
 
-function renderAnnotatedText(text: string, field: SelectedText["field"], comments: Comment[], searchPattern: RegExp | null, onOpenPassage: (selection: SelectedText) => void) {
+function renderAnnotatedText(text: string, field: SelectedText["field"], comments: Comment[], searchPattern: RegExp | null, onOpenPassage?: (selection: SelectedText) => void) {
   const annotations = comments.flatMap((comment) => {
     if (comment.annotation?.field !== field) return [];
     const range = annotationRange(text, comment.annotation);
@@ -57,7 +58,7 @@ function renderAnnotatedText(text: string, field: SelectedText["field"], comment
     ].filter(Boolean).join(" ");
     const segment = text.slice(start, end);
     const passage = active.find((range) => range.kind === "comment") ?? active[0];
-    if (passage) {
+    if (passage && onOpenPassage) {
       const openPassage = () => onOpenPassage({ field, start: passage.start, end: passage.end, quote: text.slice(passage.start, passage.end) });
       return (
         <mark key={start} className={classes} role="button" tabIndex={0} aria-label={`View annotations for ${segment}`} aria-haspopup="dialog"
@@ -71,7 +72,7 @@ function renderAnnotatedText(text: string, field: SelectedText["field"], comment
   });
 }
 
-export function EntryInteractions({ entry, userId, displayName, searchPattern, children }: EntryInteractionsProps) {
+export function EntryInteractions({ entry, userId, displayName, searchPattern, children, reading }: EntryInteractionsProps) {
   const entryId = entry.id;
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentInput, setCommentInput] = useState("");
@@ -114,6 +115,7 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
   });
 
   useEffect(() => {
+    if (reading) return;
     function readSelection() {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount !== 1) {
@@ -159,7 +161,7 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
       window.removeEventListener("resize", readSelection);
       window.removeEventListener("scroll", readSelection, true);
     };
-  }, []);
+  }, [reading]);
 
   useEffect(() => {
     const dialog = passageDialogRef.current;
@@ -274,6 +276,10 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
     }
   }
 
+  const visibleAnnotations = reading
+    ? comments.filter((comment) => comment.annotation?.kind === "highlight" ? reading.highlights : reading.comments)
+    : comments;
+  const openPassage = reading ? undefined : (selection: SelectedText) => openInlineComment(selection, false);
   const selectedHighlights = selectionMenu ? ownHighlightsForSelection(selectionMenu.selection) : [];
   const notes = comments.filter((comment) => comment.annotation?.kind !== "highlight");
   const noteGroups = new Map<string, { quote?: string; comments: Comment[] }>();
@@ -298,7 +304,7 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
       <li key={comment.id}>
         <span className="diary-author-name">{diaryDisplayName(comment.author_name)}</span>{" "}
         <time className="diary-timestamp" dateTime={comment.created_at}>{formatCommentTime(comment.created_at)}</time>
-        {comment.user_id === userId && (
+        {!reading && comment.user_id === userId && (
           <button type="button" className="diary-comment-delete" onClick={() => deleteComments([comment])} disabled={busy}>
             {deletingCommentId === comment.id ? "Deleting..." : "Delete comment"}
           </button>
@@ -311,10 +317,10 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
   return (
     <>
       <div className="diary-memory-copy">
-        <h4 ref={titleRef}>{renderAnnotatedText(entry.title, "title", comments, searchPattern, (selection) => openInlineComment(selection, false))}</h4>
-        <p ref={contentRef} className="diary-content-text whitespace-pre-wrap" lang="zh-CN">{renderAnnotatedText(entry.content, "content", comments, searchPattern, (selection) => openInlineComment(selection, false))}</p>
+        <h4 ref={titleRef}>{renderAnnotatedText(entry.title, "title", visibleAnnotations, searchPattern, openPassage)}</h4>
+        <p ref={contentRef} className="diary-content-text whitespace-pre-wrap" lang="zh-CN">{renderAnnotatedText(entry.content, "content", visibleAnnotations, searchPattern, openPassage)}</p>
       </div>
-      {selectionMenu && !commentSelection && (
+      {!reading && selectionMenu && !commentSelection && (
         <div className="diary-selection-menu" role="group" aria-label="Selected text actions" style={{ left: selectionMenu.left, top: selectionMenu.top }} onPointerDown={(event) => event.preventDefault()}>
           {selectedHighlights.length ? (
             <button type="button" disabled={busy} onClick={() => { dismissSelection(); void deleteComments(selectedHighlights); }}>Unhighlight</button>
@@ -358,7 +364,7 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
       </dialog>
       {annotationError && !commentSelection && <p className="mt-2 text-xs text-rose-600" role="alert">{annotationError}</p>}
       {children}
-      <div className="mt-3 space-y-3">
+      {(!reading || (reading.comments && notes.length > 0)) && <div className="mt-3 space-y-3">
         <section className="diary-comments" aria-label="Comments">
           <h5 className="diary-comments-heading">Comments</h5>
           {notes.length > 0 && (
@@ -371,13 +377,13 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
               ) : renderNote(group.comments[0]))}
             </ul>
           )}
-          <form onSubmit={addComment} className="diary-note-form">
+          {!reading && <form onSubmit={addComment} className="diary-note-form">
             <input className="input diary-control diary-note-input" value={commentInput} onChange={(event) => setCommentInput(event.target.value)} placeholder="Leave a note..." aria-label="Leave a note" maxLength={2000} required />
             <button type="submit" className="btn btn-primary" disabled={busy || !commentInput.trim()}>{savingComment ? "..." : "Send"}</button>
-          </form>
+          </form>}
           {commentError && <p className="text-right text-xs text-rose-600" role="alert">{commentError}</p>}
         </section>
-      </div>
+      </div>}
     </>
   );
 }

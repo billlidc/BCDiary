@@ -18,7 +18,7 @@ export function DiaryQuickPhotoPicker({ count, disabled, onAdd }: {
 
   return (
     <div className="diary-photo-picker">
-      <button type="button" className="btn btn-primary" disabled={unavailable} onClick={() => input.current?.click()}>
+      <button type="button" disabled={unavailable} onClick={() => input.current?.click()}>
         {uploading ? "Adding photos…" : "Add photos"}
       </button>
       <input

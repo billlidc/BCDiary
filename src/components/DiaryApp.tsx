@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { diaryDisplayName, displayNameFromEmail, isAllowedEmail } from "@/lib/auth";
@@ -17,6 +17,8 @@ import { DiaryActivity } from "./DiaryActivity";
 import { useVisibleRefresh } from "@/hooks/useVisibleRefresh";
 import { useDiaryEntries } from "@/hooks/useDiaryEntries";
 import { chineseWeekdayFormat, formatChineseDate, formatPrettyDate, parseDateOnlyAsLocal, toLocalDateInputValue } from "@/lib/diaryDates";
+import { FocusEditor, type MemoryText } from "./FocusEditor";
+import { ReadingControls, type ReadingSettings } from "./ReadingControls";
 import { LoginScreen } from "./LoginScreen";
 
 function DiaryBookLoading({ isToday }: { isToday: boolean }) {
@@ -53,6 +55,78 @@ function DiaryBookLoading({ isToday }: { isToday: boolean }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function DayLink({ date }: { date: string }) {
+  const [copied, setCopied] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copyLink() {
+    setShowHint(false);
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set("date", date);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopied(true);
+    } catch {
+      window.prompt("Copy link to this day", url.href);
+    }
+  }
+
+  return (
+    <span className="diary-day-link" onMouseLeave={() => setShowHint(false)}>
+      <button type="button" aria-label="Copy link to this day" onClick={copyLink}
+        onMouseEnter={() => setShowHint(true)} onFocus={() => setShowHint(true)}
+        onBlur={() => setShowHint(false)} onKeyDown={(event) => {
+          if (event.key === "Escape") setShowHint(false);
+        }}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square">
+          {copied ? <path d="m3 9 4 4 8-9" /> : (
+            <path d="M5 8 2 11v3l2 2h3l3-3M8 5l3-3h3l2 2v3l-3 3M6 12l6-6" />
+          )}
+        </svg>
+      </button>
+      {showHint && !copied && <span className="diary-link-hint" aria-hidden="true">Copy day link</span>}
+      <span className="sr-only" role="status">{copied ? "Day link copied" : ""}</span>
+    </span>
+  );
+}
+
+function AuthorOnlyActions({ authorName }: { authorName: string }) {
+  const hintId = useId();
+  const [hint, setHint] = useState("");
+  const actions = [
+    ["Edit", "edit this entry"],
+    ["Add photos", "add photos"],
+    ["Delete", "delete this entry"],
+  ];
+
+  return (
+    <div className="diary-entry-actions" onPointerLeave={() => setHint("")}
+      onBlur={() => setHint("")} onKeyDown={(event) => {
+        if (event.key === "Escape") setHint("");
+      }}>
+      {actions.map(([label, action]) => (
+        <button key={label} type="button" aria-disabled="true"
+          aria-describedby={hintId} onPointerEnter={() => setHint(action)}
+          onFocus={() => setHint(action)} onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setHint(action);
+          }}>
+          {label}
+        </button>
+      ))}
+      <span id={hintId} role="tooltip" hidden={!hint} className="diary-action-hint">
+        Only {authorName} can {hint || "change this entry"}.
+      </span>
     </div>
   );
 }
@@ -191,7 +265,16 @@ async function signOut() {
 
 function SignedInDiary({ session }: { session: Session }) {
   const [profilesById, setProfilesById] = useState<Record<string, Profile>>({});
+  const [reading, setReading] = useState(false);
+  const [settings, setSettings] = useState<ReadingSettings>({
+    size: 20, spacing: 1.85, warm: true, comments: false, highlights: false,
+  });
+  const readButton = useRef<HTMLButtonElement>(null);
+  const [focusMode, setFocusMode] = useState<"add" | "edit" | null>(null);
+  const [saveStatus, setSaveStatus] = useState("");
   const [showProfile, setShowProfile] = useState(false);
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const draftsButton = useRef<HTMLButtonElement>(null);
   const [showAddMemory, setShowAddMemory] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -214,10 +297,11 @@ function SignedInDiary({ session }: { session: Session }) {
   const [editMemoryDate, setEditMemoryDate] = useState("");
   const [bookOpen, setBookOpen] = useState(false);
   const [selectedBookDate, setSelectedBookDate] = useState("");
-  const [shareFeedback, setShareFeedback] = useState<{ date: string; message: string } | null>(null);
   const isTodayPage = selectedBookDate === toLocalDateInputValue(new Date());
   const [showBlankDays, setShowBlankDays] = useState(true);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<"all" | "me" | string>("all");
   const [exporting, setExporting] = useState<boolean>(false);
@@ -258,19 +342,55 @@ function SignedInDiary({ session }: { session: Session }) {
     setShowAddMemory(true);
   }
 
-  function saveUnfinishedMemory(nextTitle: string, nextContent: string, date: string) {
-    if (!userId) return;
-    const key = `bcdiary-unfinished:${userId}`;
+  function saveLocalText(key: string, value: MemoryText | null) {
     try {
-      if (nextTitle || nextContent) {
-        localStorage.setItem(key, JSON.stringify({ title: nextTitle, content: nextContent, date }));
-      } else {
-        localStorage.removeItem(key);
-      }
+      if (value) localStorage.setItem(key, JSON.stringify(value));
+      else localStorage.removeItem(key);
+      setSaveStatus(value ? "Text saved on this device" : "Text autosaves on this device");
     } catch {
-      setAddSaveError("Could not save your unfinished memory on this device.");
+      setSaveStatus("Local save failed");
+      const message = "Could not update the local copy on this device.";
+      if (key.startsWith("bcdiary-edit:")) setEditSaveError(message);
+      else setAddSaveError(message);
     }
   }
+
+  function saveUnfinishedMemory(nextTitle: string, nextContent: string, date: string) {
+    const draft = nextTitle || nextContent ? { title: nextTitle, content: nextContent, date } : null;
+    saveLocalText(`bcdiary-unfinished:${userId}`, draft);
+  }
+
+  const editText = { title: editTitle, content: editContent, date: editMemoryDate };
+
+  function changeEdit(value: MemoryText) {
+    setEditTitle(value.title);
+    setEditContent(value.content);
+    setEditMemoryDate(value.date);
+    saveLocalText(`bcdiary-edit:${userId}:${editingEntryId}`, value);
+  }
+
+  function enterFocus(mode: "add" | "edit") {
+    setFocusMode(mode);
+    if (mode === "edit") saveLocalText(`bcdiary-edit:${userId}:${editingEntryId}`, editText);
+    else saveUnfinishedMemory(title, content, memoryDate);
+  }
+
+  function exitReading() {
+    setReading(false);
+    window.requestAnimationFrame(() => readButton.current?.focus());
+  }
+
+  useEffect(() => {
+    if (!reading) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      const options = document.querySelector<HTMLDetailsElement>(".reading-controls details[open]");
+      if (options) options.open = false;
+      else exitReading();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [reading]);
 
   const profileRequest = useRef(0);
   const loadProfiles = useCallback(async () => {
@@ -364,20 +484,33 @@ function SignedInDiary({ session }: { session: Session }) {
   }
 
   function startEdit(entry: Entry) {
-    if (savingEdit) return;
+    if (!userId || entry.author_id !== userId || savingEdit) return;
     setEditingEntryId(entry.id);
-    setEditTitle(entry.title);
-    setEditContent(entry.content);
-    setEditMemoryDate(entry.memory_date);
+    let value = { title: entry.title, content: entry.content, date: entry.memory_date };
+    const key = `bcdiary-edit:${userId}:${entry.id}`;
+    setEditSaveError(null);
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (typeof saved?.title === "string" && typeof saved.content === "string" && typeof saved.date === "string"
+        && (saved.title !== value.title || saved.content !== value.content || saved.date !== value.date)) {
+        if (window.confirm("Restore your unfinished edits from this device? Cancel to use the current diary text.")) value = saved;
+        else localStorage.removeItem(key);
+      }
+    } catch {
+      setEditSaveError("Could not read the local copy on this device.");
+    }
+    setEditTitle(value.title);
+    setEditContent(value.content);
+    setEditMemoryDate(value.date);
     const paths = entry.photo_paths ?? [];
     originalPhotoEdit.current = { paths, updatedAt: entry.updated_at };
     setRetainedPhotoPaths(paths);
     setEditPhotoFiles([]);
-    setEditSaveError(null);
     setError(null);
   }
 
   function cancelEdit() {
+    saveLocalText(`bcdiary-edit:${userId}:${editingEntryId}`, null);
     setEditingEntryId(null);
     setEditTitle("");
     setEditContent("");
@@ -415,7 +548,7 @@ function SignedInDiary({ session }: { session: Session }) {
         .eq("id", entryId)
         .eq("author_id", session.user.id);
 
-      if (photosChanged && original.updatedAt) update = update.eq("updated_at", original.updatedAt);
+      if (original.updatedAt) update = update.eq("updated_at", original.updatedAt);
       const { data: updatedEntries, error: updateError } = await update.select("id");
       if (updateError) throw new Error(updateError.message);
       if (!updatedEntries?.length) {
@@ -514,6 +647,7 @@ function SignedInDiary({ session }: { session: Session }) {
       if (deleteError) throw new Error(deleteError.message);
       if (!deletedEntries?.length) throw new Error(`This ${kind} is no longer available. Refresh and try again.`);
 
+      saveLocalText(`bcdiary-edit:${userId}:${entry.id}`, null);
       await removeUnusedPhotos(entry.photo_paths ?? []);
       await loadEntries();
     } catch (err) {
@@ -530,9 +664,10 @@ function SignedInDiary({ session }: { session: Session }) {
   function renderEditForm(entry: Entry) {
     return (
       <form className="space-y-3" onSubmit={(event) => saveEdit(event, entry.id)}>
-        <label className="block text-sm">Title<input className="input diary-content-text mt-1" value={editTitle} onChange={(event) => setEditTitle(event.target.value)} required /></label>
-        <label className="block text-sm">Memory<textarea ref={editMemoryTextareaRef} className="input diary-content-text mt-1 resize-y" rows={4} value={editContent} onChange={(event) => setEditContent(event.target.value)} required /></label>
-        <label className="block text-sm">Date<input className="input mt-1" type="date" value={editMemoryDate} onChange={(event) => setEditMemoryDate(event.target.value)} required /></label>
+        <button type="button" className="paper-button" disabled={savingEdit} onClick={() => enterFocus("edit")}>Focus</button>
+        <label className="block text-sm">Title<input className="input diary-content-text mt-1" value={editTitle} onChange={(event) => changeEdit({ ...editText, title: event.target.value })} required /></label>
+        <label className="block text-sm">Memory<textarea ref={editMemoryTextareaRef} className="input diary-content-text mt-1 resize-y" rows={4} value={editContent} onChange={(event) => changeEdit({ ...editText, content: event.target.value })} required /></label>
+        <label className="block text-sm">Date<input className="input mt-1" type="date" value={editMemoryDate} onChange={(event) => changeEdit({ ...editText, date: event.target.value })} required /></label>
         <DiaryPhotoPicker
           savedPaths={retainedPhotoPaths}
           files={editPhotoFiles}
@@ -582,7 +717,7 @@ function SignedInDiary({ session }: { session: Session }) {
     if (editMemoryTextareaRef.current) {
       autoResizeTextarea(editMemoryTextareaRef.current);
     }
-  }, [editContent, editingEntryId]);
+  }, [editContent, editingEntryId, draftsOpen]);
 
   const authorOptions = useMemo(() => {
     const byId = new Map<string, string>();
@@ -595,6 +730,7 @@ function SignedInDiary({ session }: { session: Session }) {
   }, [entries, getEntryDisplayName]);
 
   const searchKeyword = searchQuery.trim();
+  const filterCount = Number(Boolean(searchKeyword)) + Number(authorFilter !== "all") + Number(!showBlankDays);
   const searchPattern = useMemo(() => {
     if (!searchKeyword) return null;
     const literal = searchKeyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -625,10 +761,11 @@ function SignedInDiary({ session }: { session: Session }) {
     [filteredEntries, statistics],
   );
 
-  const filteredDrafts = useMemo(() => {
-    if (authorFilter !== "all" && authorFilter !== "me") return [];
-    return entries.filter((entry) => entry.is_draft && entry.author_id === userId && matchesSearch(entry));
-  }, [entries, authorFilter, userId, matchesSearch]);
+  const myDrafts = useMemo(
+    () => entries.filter((entry) => entry.is_draft && entry.author_id === userId),
+    [entries, userId],
+  );
+  const filteredDrafts = useMemo(() => myDrafts.filter(matchesSearch), [myDrafts, matchesSearch]);
 
   const bookDates = useMemo(() => {
     const dates = Array.from(new Set(filteredEntries.map((entry) => entry.memory_date))).sort();
@@ -717,27 +854,24 @@ function SignedInDiary({ session }: { session: Session }) {
     if (userId && !authors?.has(userId)) setMobileBookAuthor(authors?.values().next().value ?? null);
   }
 
-  async function shareDay() {
-    if (!selectedBookDate) return;
-    const url = new URL(window.location.pathname, window.location.origin);
-    url.searchParams.set("date", selectedBookDate);
-    try {
-      await navigator.clipboard.writeText(url.href);
-      setShareFeedback({ date: selectedBookDate, message: "Day link copied" });
-    } catch {
-      window.prompt("Copy this diary day link:", url.href);
-    }
-  }
-
   function chooseBookDate(date: string) {
     if (date && !bookDates.includes(date)) setShowBlankDays(true);
     setSelectedBookDate(date);
   }
 
+  function selectReadingDate(date: string) {
+    setSelectedBookDate(date);
+    const page = filteredEntries.filter((entry) => entry.memory_date === date);
+    if (!page.some((entry) => entry.author_id === activeBookAuthor)) {
+      setMobileBookAuthor(page[0]?.author_id ?? null);
+    }
+  }
+
   function shiftBookDate(direction: -1 | 1, fromBottom = false) {
     if (!selectedBookDate) return;
     function turnTo(date: string) {
-      setSelectedBookDate(date);
+      if (reading) selectReadingDate(date);
+      else setSelectedBookDate(date);
       if (fromBottom) {
         window.requestAnimationFrame(() => {
           bookHeadingRef.current?.scrollIntoView({ block: "start" });
@@ -746,6 +880,13 @@ function SignedInDiary({ session }: { session: Session }) {
       }
     }
 
+    if (reading) {
+      const next = direction > 0
+        ? bookDates.find((date) => date > selectedBookDate)
+        : [...bookDates].reverse().find((date) => date < selectedBookDate);
+      if (next) turnTo(next);
+      return;
+    }
     if (showBlankDays) {
       const next = parseDateOnlyAsLocal(selectedBookDate);
       next.setDate(next.getDate() + direction);
@@ -776,14 +917,13 @@ function SignedInDiary({ session }: { session: Session }) {
   }
 
   function renderPageNavigation(fromBottom = false) {
-    const opensNewEntry = !showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1;
+    const opensNewEntry = !reading && !showBlankDays && bookDates.length > 0 && bookDates.indexOf(selectedBookDate) === bookDates.length - 1;
     return (
       <nav className="diary-page-navigation" aria-label={fromBottom ? "Browse diary dates from the bottom" : "Browse diary dates"}>
-        <button type="button" className="diary-page-turn" onClick={() => shiftBookDate(-1, fromBottom)} disabled={!selectedBookDate || (!showBlankDays && !bookDates.some((date) => date < selectedBookDate))}>
+        <button type="button" className="diary-page-turn" onClick={() => shiftBookDate(-1, fromBottom)} disabled={!selectedBookDate || ((reading || !showBlankDays) && !bookDates.some((date) => date < selectedBookDate))}>
           <span className="diary-page-turn-arrow" aria-hidden="true">‹</span> Previous
         </button>
-        {!fromBottom ? <button type="button" className="diary-share-day" onClick={shareDay} disabled={!selectedBookDate} aria-label="Copy link to this diary day">Copy link</button> : null}
-        <button type="button" className="diary-page-turn diary-page-turn-next" onClick={() => shiftBookDate(1, fromBottom)} disabled={!selectedBookDate || (!showBlankDays && bookDates.length === 0)}>
+        <button type="button" className="diary-page-turn diary-page-turn-next" onClick={() => shiftBookDate(1, fromBottom)} disabled={!selectedBookDate || (reading ? !bookDates.some((date) => date > selectedBookDate) : !showBlankDays && bookDates.length === 0)}>
           {opensNewEntry ? "New entry" : "Next"} <span className="diary-page-turn-arrow" aria-hidden="true">›</span>
         </button>
       </nav>
@@ -839,9 +979,11 @@ function SignedInDiary({ session }: { session: Session }) {
   }
 
   return (
-    <main className="pixel-bg min-h-screen p-5 md:p-10">
+    <main className="pixel-bg min-h-screen px-3 pt-2 pb-5 md:px-10 md:pt-4 md:pb-10" data-reading={reading || undefined}
+      data-warm={reading && settings.warm || undefined}
+      style={reading ? { "--read-size": settings.size + "px", "--read-spacing": settings.spacing } as React.CSSProperties : undefined}>
       <section className="max-w-4xl lg:max-w-6xl mx-auto diary-layout">
-        <header className="card diary-topbar diary-topbar-with-inbox p-3 md:p-4">
+        <header className="card diary-topbar diary-topbar-with-inbox">
           <button type="button" className="btn btn-soft diary-profile-toggle" aria-label="Edit profile" aria-expanded={showProfile} onClick={() => {
             if (userId && (currentProfile || !loadingEntries)) setShowProfile(true);
           }}>
@@ -859,9 +1001,16 @@ function SignedInDiary({ session }: { session: Session }) {
             <span className="diary-profile-name">{welcomeName}<small>Edit profile</small></span>
           </button>
           <div className="diary-profile-actions">
-            <button type="button" className="btn btn-soft diary-surprise-button" onClick={openRandomMemory}
+            <button type="button" className="btn btn-soft diary-surprise-button" aria-label="Random memory" onClick={openRandomMemory}
               disabled={![...authorsByDate.keys()].some((date) => date !== selectedBookDate && date <= toLocalDateInputValue(new Date()))}>
-              Random memory
+              Random<span> memory</span>
+            </button>
+            <button type="button" className="btn btn-soft diary-drafts-toggle" ref={draftsButton}
+              aria-expanded={draftsOpen} aria-controls={draftsOpen ? "my-drafts" : undefined}
+              aria-label={`My drafts, ${myDrafts.length}`} disabled={!hasLoaded}
+              onClick={() => setDraftsOpen(!draftsOpen)}>
+              Drafts
+              {myDrafts.length > 0 && <span className="diary-inbox-count">{myDrafts.length}</span>}
             </button>
           {hasLoaded && <DiaryInbox userId={userId} entries={entries} onOpenDay={(date, authorId) => {
             openActivityDate(date, true, false);
@@ -882,7 +1031,79 @@ function SignedInDiary({ session }: { session: Session }) {
           />
         )}
 
-        <section className="diary-book-section mt-4 space-y-4">
+        {draftsOpen && (
+          <section id="my-drafts" className="diary-drafts-panel card p-3 md:p-4 mt-3" aria-labelledby="drafts-heading"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented) {
+                setDraftsOpen(false);
+                draftsButton.current?.focus();
+              }
+            }}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="drafts-heading" className="text-base font-medium text-zinc-800">My drafts</h2>
+                <p className="text-[10px] text-zinc-500">
+                  Private to your account until published
+                </p>
+              </div>
+              {filteredDrafts.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={publishAllDrafts}
+                  disabled={savingEdit || Boolean(editingEntryId)}
+                >
+                  {draftActionLoading === "publish-all" ? "Publishing..." : `Publish all shown (${filteredDrafts.length})`}
+                </button>
+              ) : null}
+            </div>
+            {searchKeyword && (
+              <p className="mt-2 text-xs text-zinc-600 break-words">
+                Showing {filteredDrafts.length} of {myDrafts.length} drafts for “{searchKeyword}”.{" "}
+                <button type="button" className="underline" onClick={() => setSearchQuery("")}>Clear search</button>
+              </p>
+            )}
+            {draftActionError ? <p className="mt-3 text-sm text-rose-700" role="alert">{draftActionError}</p> : null}
+            {filteredDrafts.length ? (
+              <ul className="mt-4 space-y-3">
+                {filteredDrafts.map((entry) => (
+                  <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
+                    <p className="text-xs uppercase tracking-wide text-amber-600">
+                      Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
+                    </p>
+                    {editingEntryId === entry.id ? renderEditForm(entry) : (
+                      <>
+                        <h3 className="diary-content-text mt-1 text-base font-medium text-zinc-800">
+                          {highlightSearchMatches(entry.title, searchPattern)}
+                        </h3>
+                        <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
+                          {highlightSearchMatches(entry.content, searchPattern)}
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
+                            Edit draft
+                          </button>
+                          <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
+                            {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
+                          </button>
+                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteEntry(entry)} disabled={savingEdit}>
+                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-sm text-zinc-500">
+                {searchKeyword ? "No drafts match your search." : "No drafts yet. Save an entry as a draft to keep it private until you’re ready to publish."}
+              </p>
+            )}
+          </section>
+        )}
+
+        <section className="diary-book-section mt-2.5 flex flex-col gap-3">
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           {!bookOpen ? (
             <button type="button" className="diary-cover" onClick={() => {
@@ -898,38 +1119,99 @@ function SignedInDiary({ session }: { session: Session }) {
             <DiaryBookLoading isToday={isTodayPage} />
           ) : (
             <div className="diary-book" data-today={isTodayPage || undefined}>
-              <div className="diary-toolbar">
-                <div className="diary-date-controls" role="group" aria-label="Diary navigation">
-                  <button className="btn btn-soft" type="button" onClick={() => setBookOpen(false)}>‹ Cover</button>
-                    <input className="input diary-control" type="date" value={selectedBookDate} aria-label="Choose diary date" onChange={(event) => chooseBookDate(event.target.value)} />
-                    <button className="btn btn-soft diary-today-button" type="button" aria-current={isTodayPage ? "date" : undefined} onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>
-                    Today
-                    </button>
+              {reading && <ReadingControls settings={settings} onChange={setSettings} onExit={exitReading} />}
+              <div className="diary-toolbar" onKeyDown={(event) => {
+                if (event.key === "Escape" && filtersOpen) {
+                  event.preventDefault();
+                  setFiltersOpen(false);
+                  filterButton.current?.focus();
+                }
+              }}>
+                <button className="diary-tool-link diary-cover-link" type="button" onClick={() => setBookOpen(false)}>
+                  <span aria-hidden="true">‹</span> Cover
+                </button>
+                <div className="diary-page-tools" role="group" aria-label="Reading and writing">
+                  <button ref={readButton} className="btn btn-primary diary-mode-button diary-read-button" type="button" disabled={!bookDates.length}
+                    onClick={() => {
+                      const date = bookDates.includes(selectedBookDate) ? selectedBookDate : bookDates[bookDates.length - 1];
+                      selectReadingDate(date);
+                      setReading(true);
+                    }}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+                      <path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6Zm0 0v14" />
+                    </svg>
+                    Read
+                  </button>
+                  <button className="btn btn-primary diary-mode-button" type="button" disabled={savingEntry}
+                    onClick={() => {
+                      if (!showAddMemory) openAddMemory(selectedBookDate || undefined);
+                      else addMemoryTextareaRef.current?.focus();
+                    }}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+                      <path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M13 21h8" />
+                    </svg>
+                    {showAddMemory ? "Resume" : "Write"}
+                  </button>
                 </div>
-                <div className="diary-toolbar-filters" role="group" aria-label="Search and filters">
-                  <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search entries" aria-label="Search memories by title, text, or author name" />
-                  <div className="diary-filter-controls">
-                    <select className="input diary-control diary-author-filter" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
-                      <option value="all">Both authors</option>
-                      <option value="me">My entries</option>
-                      {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-                    </select>
-                    <label className="diary-blank-toggle"><input type="checkbox" checked={!showBlankDays} onChange={(event) => setShowBlankDays(!event.target.checked)} /> Written days only</label>
-                  </div>
+                <button ref={filterButton} className="diary-tool-link diary-filter-button" type="button"
+                  aria-expanded={filtersOpen} aria-controls="diary-filters"
+                  aria-label={filterCount ? `Search and filters, ${filterCount} active` : "Search and filters"}
+                  onClick={() => setFiltersOpen(!filtersOpen)}>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+                  </svg>
+                  <span className="diary-filter-label">Search</span>
+                  {filterCount > 0 && <span className="diary-filter-count">{filterCount}</span>}
+                </button>
+                <div id="diary-filters" className="diary-toolbar-filters" role="search" hidden={!filtersOpen}>
+                  <input className="input diary-control diary-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search memories" aria-label="Search memories by title, text, or author name" />
+                  <select className="input diary-control diary-author-filter" value={authorFilter} onChange={(event) => setAuthorFilter(event.target.value)} aria-label="Filter by author">
+                    <option value="all">Both authors</option>
+                    <option value="me">My entries</option>
+                    {authorOptions.filter((option) => option.id !== userId).map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                  </select>
+                  <label className="diary-blank-toggle">
+                    <input type="checkbox" checked={!showBlankDays} onChange={(event) => setShowBlankDays(!event.target.checked)} />
+                    Written days only
+                  </label>
+                  <button type="button" className="diary-tool-link" disabled={!filterCount} onClick={() => {
+                    setSearchQuery("");
+                    setAuthorFilter("all");
+                    setShowBlankDays(true);
+                  }}>Clear</button>
                 </div>
               </div>
               <div id="diary-reading" ref={bookHeadingRef} tabIndex={-1} className="diary-spread-heading">
-                <div className="diary-date-label" lang={selectedBookDate ? "zh-CN" : undefined}>
-                  <h3>{selectedBookDate ? formatChineseDate(selectedBookDate) : "Choose a date"}</h3>
-                  {selectedBookDate && (
-                    <p className="diary-weekday">{chineseWeekdayFormat.format(parseDateOnlyAsLocal(selectedBookDate))}</p>
-                  )}
+                <div className="diary-date-label">
+                  <div className="diary-date-tools">
+                    <h3 className="diary-date-heading">
+                      <span lang={selectedBookDate ? "zh-CN" : undefined}>{selectedBookDate ? formatChineseDate(selectedBookDate) : "Choose a date"}</span>
+                      {!reading && (
+                        <>
+                          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                            <rect x="3" y="5" width="18" height="16" rx="3" /><path d="M7 3v4m10-4v4M3 11h18" />
+                          </svg>
+                          <input className="diary-date-picker" type="date" value={selectedBookDate} aria-label="Choose diary date"
+                            onChange={(event) => chooseBookDate(event.target.value)} />
+                        </>
+                      )}
+                    </h3>
+                    {!reading && selectedBookDate && <DayLink key={selectedBookDate} date={selectedBookDate} />}
+                  </div>
+                  <div className="diary-date-meta">
+                    {selectedBookDate && <span lang="zh-CN" className="diary-weekday">{chineseWeekdayFormat.format(parseDateOnlyAsLocal(selectedBookDate))}</span>}
+                    {!reading && (isTodayPage ? (
+                      <span className="diary-today-label" aria-current="date">Today</span>
+                    ) : (
+                      <button className="diary-today-button" type="button"
+                        onClick={() => chooseBookDate(toLocalDateInputValue(new Date()))}>
+                        Go to today
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
               {renderPageNavigation()}
-              <p className="text-center text-xs text-zinc-600" role="status">
-                {shareFeedback?.date === selectedBookDate ? shareFeedback.message : ""}
-              </p>
               <div className="diary-mobile-tabs" role="tablist" aria-label="Diary pages">
                 {bookAuthors.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
@@ -942,7 +1224,7 @@ function SignedInDiary({ session }: { session: Session }) {
                   );
                 })}
               </div>
-              {searchKeyword ? <p className="px-5 pb-3 text-xs text-zinc-500">{filteredEntries.length} matching {filteredEntries.length === 1 ? "memory" : "memories"} across {bookDates.length} {bookDates.length === 1 ? "date" : "dates"}</p> : null}
+              {!reading && searchKeyword ? <p className="px-5 pb-3 text-xs text-zinc-500">{filteredEntries.length} matching {filteredEntries.length === 1 ? "memory" : "memories"} across {bookDates.length} {bookDates.length === 1 ? "date" : "dates"}</p> : null}
               <div className="diary-spread">
                 {authorsInSpreadOrder.map((authorId) => {
                   const authorName = authorDisplayName(authorId, userId, welcomeName, profilesById, entries);
@@ -953,33 +1235,29 @@ function SignedInDiary({ session }: { session: Session }) {
                       <span className="diary-author-name">{authorName}</span>
                     </div>
                     {authorEntries.length ? authorEntries.map((entry) => <div className="diary-memory" id={`diary-memory-${entry.id}`} tabIndex={-1} key={entry.id}>
-                      {editingEntryId === entry.id ? renderEditForm(entry) : <>
-                        <div
-                          className="diary-entry-actions diary-reading-actions mb-3"
-                          tabIndex={entry.author_id !== userId ? 0 : undefined}
-                          aria-describedby={entry.author_id !== userId ? `entry-permission-${entry.id}` : undefined}
-                        >
-                          <DiaryQuickPhotoPicker count={entry.photo_paths?.length ?? 0} disabled={savingEdit || entry.author_id !== userId} onAdd={(files) => appendEntryPhotos(entry, files)} />
-                          <button className="btn btn-soft" type="button" onClick={() => startEdit(entry)} disabled={savingEdit || entry.author_id !== userId} aria-label={`Edit ${entry.title}`}>
-                            Edit
-                          </button>
-                          <button className="btn btn-soft text-rose-700" type="button" onClick={() => deleteEntry(entry)} disabled={savingEdit || entry.author_id !== userId} aria-label={`Delete entry ${entry.title}`}>
-                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete entry"}
-                          </button>
-                          {entry.author_id !== userId ? (
-                            <span id={`entry-permission-${entry.id}`} role="tooltip" className="diary-entry-permission">
-                              Only {authorName} can edit this entry, add photos, or delete it.
-                            </span>
-                          ) : null}
-                        </div>
+                      {!reading && editingEntryId === entry.id ? renderEditForm(entry) : <>
+                        {!reading && (entry.author_id !== userId ? (
+                          <AuthorOnlyActions authorName={authorName} />
+                        ) : (
+                          <div className="diary-entry-actions">
+                            <button type="button" onClick={() => startEdit(entry)} disabled={savingEdit} aria-label={`Edit ${entry.title}`}>
+                              Edit
+                            </button>
+                            <DiaryQuickPhotoPicker count={entry.photo_paths?.length ?? 0} disabled={savingEdit} onAdd={(files) => appendEntryPhotos(entry, files)} />
+                            <button type="button" onClick={() => deleteEntry(entry)} disabled={savingEdit} aria-label={`Delete entry ${entry.title}`}>
+                              {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete"}
+                            </button>
+                          </div>
+                        ))}
                         {userId ? (
                           <EntryInteractions
                             entry={entry}
                             userId={userId}
                             displayName={welcomeName}
-                            searchPattern={searchPattern}
+                            searchPattern={reading ? null : searchPattern}
+                            reading={reading ? settings : undefined}
                           >
-                            {entry.updated_at && hasBeenEdited(entry) ? (
+                            {!reading && entry.updated_at && hasBeenEdited(entry) ? (
                               <time className="diary-timestamp diary-memory-edited" dateTime={entry.updated_at}>Edited {formatDateTime(entry.updated_at)}</time>
                             ) : null}
                             {entry.photo_paths?.length ? <DiaryPhotoGallery paths={entry.photo_paths} /> : null}
@@ -994,14 +1272,14 @@ function SignedInDiary({ session }: { session: Session }) {
                           : authorId === userId
                             ? "You haven’t written a memory for this day yet."
                             : `${authorName} hasn’t written a memory for this day yet.`}</p>
-                        {selectedBookDate && authorId === userId ? (
+                        {!reading && selectedBookDate && authorId === userId ? (
                           <button id="diary-write-memory" ref={writeMemoryButtonRef} className="btn btn-primary" type="button" onClick={() => openAddMemory(selectedBookDate)}>
                             Write a memory
                           </button>
                         ) : null}
                       </div>
                     )}
-                    {authorEntries.length > 0 && authorEntries.every((entry) => entry.author_id === userId) ? <button className="btn btn-primary mt-3" type="button" onClick={() => openAddMemory(selectedBookDate)}>+ Add another memory</button> : null}
+                    {!reading && authorEntries.length > 0 && authorEntries.every((entry) => entry.author_id === userId) ? <button className="btn btn-primary mt-3" type="button" onClick={() => openAddMemory(selectedBookDate)}>+ Add another memory</button> : null}
                   </article>;
                 })}
               </div>
@@ -1030,9 +1308,10 @@ function SignedInDiary({ session }: { session: Session }) {
 
         {showAddMemory ? (
           <section ref={addMemorySectionRef} className="diary-add-panel card p-5 md:p-6 mt-5">
-            <h2 className="text-lg font-medium text-zinc-800">
-              Add a new memory
-            </h2>
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg font-medium text-zinc-800">Add a new memory</h2>
+              <button type="button" className="paper-button" disabled={savingEntry} onClick={() => enterFocus("add")}>Focus</button>
+            </div>
             <form className="mt-4 space-y-4" onSubmit={addMemory}>
               <label className="block text-sm text-zinc-700">
                 Date
@@ -1109,70 +1388,28 @@ function SignedInDiary({ session }: { session: Session }) {
           </section>
         ) : null}
 
-        {authorFilter === "all" || authorFilter === "me" ? (
-          <section className="diary-drafts-panel card p-5 md:p-6 mt-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-medium text-zinc-800">My drafts</h2>
-                <p className="text-[10px] text-zinc-500">
-                  Private to your account until published
-                </p>
-              </div>
-              {filteredDrafts.length > 0 ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={publishAllDrafts}
-                  disabled={savingEdit || Boolean(editingEntryId)}
-                >
-                  {draftActionLoading === "publish-all" ? "Publishing..." : `Publish all shown (${filteredDrafts.length})`}
-                </button>
-              ) : null}
-            </div>
-            {draftActionError ? <p className="mt-3 text-sm text-rose-700" role="alert">{draftActionError}</p> : null}
-            {filteredDrafts.length ? (
-              <ul className="mt-4 space-y-3">
-                {filteredDrafts.map((entry) => (
-                  <li key={entry.id} className="border border-zinc-200 rounded-lg p-3">
-                    <p className="text-xs uppercase tracking-wide text-amber-600">
-                      Draft saved {formatDateTime(entry.updated_at ?? entry.created_at)}
-                    </p>
-                    {editingEntryId === entry.id ? renderEditForm(entry) : (
-                      <>
-                        <h3 className="mt-1 text-base font-medium text-zinc-800">
-                          {highlightSearchMatches(entry.title, searchPattern)}
-                        </h3>
-                        <p className="diary-content-text text-zinc-600 mt-2 line-clamp-3 whitespace-pre-wrap">
-                          {highlightSearchMatches(entry.content, searchPattern)}
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <button type="button" className="btn btn-soft" onClick={() => startEdit(entry)} disabled={savingEdit}>
-                            Edit draft
-                          </button>
-                          <button type="button" className="btn btn-primary" onClick={() => publishDraft(entry.id)} disabled={savingEdit}>
-                            {draftActionLoading === `publish:${entry.id}` ? "Publishing..." : "Publish now"}
-                          </button>
-                          <button type="button" className="btn btn-soft text-rose-700" onClick={() => deleteEntry(entry)} disabled={savingEdit}>
-                            {draftActionLoading === `delete:${entry.id}` ? "Deleting..." : "Delete draft"}
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-4 text-sm text-zinc-500">
-                {searchKeyword ? "No drafts match your search." : "No drafts yet. Save an entry as a draft to keep it private until you’re ready to publish."}
-              </p>
-            )}
-          </section>
-        ) : null}
-
         {hasLoaded && (
           <DiaryStatistics stats={statistics} authors={authorList} onOpenMemory={openMemory} />
         )}
       </section>
+      {focusMode && (
+        <FocusEditor
+          value={focusMode === "edit" ? editText : { title, content, date: memoryDate }}
+          onChange={focusMode === "edit" ? changeEdit : (value) => {
+            setTitle(value.title);
+            setContent(value.content);
+            setMemoryDate(value.date);
+            saveUnfinishedMemory(value.title, value.content, value.date);
+          }}
+          onClose={() => setFocusMode(null)}
+          status={saveStatus}
+        >
+          {focusMode === "edit" ? (
+            <DiaryPhotoPicker savedPaths={retainedPhotoPaths} files={editPhotoFiles} onFilesChange={setEditPhotoFiles}
+              onRemoveSaved={(path) => setRetainedPhotoPaths((paths) => paths.filter((item) => item !== path))} disabled={savingEdit} />
+          ) : <DiaryPhotoPicker files={addPhotoFiles} onFilesChange={setAddPhotoFiles} disabled={savingEntry} />}
+        </FocusEditor>
+      )}
     </main>
   );
 }
