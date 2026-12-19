@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { Entry } from "@/lib/types";
 import type { summarizeDiary } from "@/lib/diaryStatistics";
 
@@ -29,7 +29,7 @@ function plural(value: number, singular: string, pluralForm = `${singular}s`) {
   return `${number(value)} ${value === 1 ? singular : pluralForm}`;
 }
 
-export function DiaryStatistics({ stats, authors, onOpenMemory }: {
+export const DiaryStatistics = memo(function DiaryStatistics({ stats, authors, onOpenMemory }: {
   stats: ReturnType<typeof summarizeDiary>;
   authors: StatsAuthor[];
   onOpenMemory: (entry: Entry) => void;
@@ -198,4 +198,4 @@ export function DiaryStatistics({ stats, authors, onOpenMemory }: {
       ) : <p className="diary-stats-empty">Your first published memory will bring these charts to life.</p>}
     </section>
   );
-}
+});

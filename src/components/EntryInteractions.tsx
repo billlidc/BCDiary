@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { useVisibleRefresh } from "@/hooks/useVisibleRefresh";
 import { diaryDisplayName } from "@/lib/auth";
 import { supabase } from "@/lib/supabaseClient";
 import type { Comment, DiaryAnnotation, Entry } from "@/lib/types";
@@ -106,16 +107,11 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
 
   useEffect(() => {
     void loadComments();
-    function refreshComments() {
-      if (document.visibilityState === "visible" && window.getSelection()?.isCollapsed !== false) void loadComments();
-    }
-    const timer = window.setInterval(refreshComments, 30_000);
-    window.addEventListener("focus", refreshComments);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshComments);
-    };
   }, [loadComments]);
+
+  useVisibleRefresh(() => {
+    if (!busy && window.getSelection()?.isCollapsed !== false) void loadComments();
+  });
 
   useEffect(() => {
     function readSelection() {

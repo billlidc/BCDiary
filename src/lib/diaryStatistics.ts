@@ -80,7 +80,7 @@ export function summarizeDiary(entries: Entry[]) {
   const busiestMonth = [...monthly.entries()].sort(([a, first], [b, second]) => second.total - first.total || a.localeCompare(b))[0];
 
   return {
-    memories, characters, characterCounts, photos, writtenDays: dates.length, sharedDays, soloDays,
+    authorsByDate: days, memories, characters, characterCounts, photos, writtenDays: dates.length, sharedDays, soloDays,
     weekdays, monthly, authorNames, authorTotals, longestStreak, longestMemory, busiestMonth,
     years: [...new Set(dates.map((date) => Number(date.slice(0, 4))))].sort((a, b) => b - a),
   };

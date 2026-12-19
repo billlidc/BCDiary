@@ -13,38 +13,11 @@ import { DiaryInbox } from "./DiaryInbox";
 import { DiaryProfileEditor } from "./DiaryProfileEditor";
 import { DiaryStatistics } from "./DiaryStatistics";
 import { summarizeDiary } from "@/lib/diaryStatistics";
+import { DiaryActivity } from "./DiaryActivity";
+import { useVisibleRefresh } from "@/hooks/useVisibleRefresh";
+import { useDiaryEntries } from "@/hooks/useDiaryEntries";
+import { chineseWeekdayFormat, formatChineseDate, formatPrettyDate, parseDateOnlyAsLocal, toLocalDateInputValue } from "@/lib/diaryDates";
 import { LoginScreen } from "./LoginScreen";
-
-const defaultMemorableDates = [
-  "2024-10-09",
-  "2025-02-20",
-  "2026-02-14",
-  "2026-05-17",
-];
-const memorableDatesKey = "bcdiary-memorable-dates";
-
-function loadMemorableDates(): string[] {
-  if (typeof window === "undefined") return defaultMemorableDates;
-  try {
-    const dates: unknown = JSON.parse(localStorage.getItem(memorableDatesKey) ?? "null");
-    if (Array.isArray(dates) && dates.every((date) => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date))) {
-      return Array.from(new Set(dates)).sort();
-    }
-  } catch {
-    return defaultMemorableDates;
-  }
-  return defaultMemorableDates;
-}
-
-function ActivityHeart() {
-  return (
-    <span className="diary-activity-heart" aria-hidden="true">
-      <svg viewBox="0 0 16 16">
-        <path d="M8 14.5 2 8.4C-2 4.4 4 .1 8 4.3 12 .1 18 4.4 14 8.4Z" />
-      </svg>
-    </span>
-  );
-}
 
 function DiaryBookLoading({ isToday }: { isToday: boolean }) {
   return (
@@ -82,49 +55,6 @@ function DiaryBookLoading({ isToday }: { isToday: boolean }) {
       </div>
     </div>
   );
-}
-
-const activityMonthFormat = new Intl.DateTimeFormat(undefined, { month: "short" });
-const activityDayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
-
-function toLocalDateInputValue(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseDateOnlyAsLocal(value: string): Date {
-  const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, (month || 1) - 1, day || 1, 12, 0, 0, 0);
-}
-
-const chineseDigits = "〇一二三四五六七八九";
-const chineseWeekdayFormat = new Intl.DateTimeFormat("zh-CN", { weekday: "long" });
-
-function formatChineseDayNumber(value: number): string {
-  if (value < 10) return chineseDigits[value];
-  const tens = Math.floor(value / 10);
-  const ones = value % 10;
-  return `${tens === 1 ? "" : chineseDigits[tens]}十${ones ? chineseDigits[ones] : ""}`;
-}
-
-function formatChineseDate(value: string): string {
-  const [year, month, day] = value.split("-");
-  const yearText = Array.from(year, (digit) => chineseDigits[Number(digit)]).join("");
-  return `${yearText}年${formatChineseDayNumber(Number(month))}月${formatChineseDayNumber(Number(day))}日`;
-}
-
-function formatPrettyDate(value: string, includeWeekday = false): string {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? parseDateOnlyAsLocal(value)
-    : new Date(value);
-  return date.toLocaleDateString(undefined, {
-    weekday: includeWeekday ? "long" : undefined,
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
 }
 
 function hasBeenEdited(entry: Entry): boolean {
@@ -218,14 +148,54 @@ function authorDisplayName(
 
 export function DiaryApp() {
   const [session, setSession] = useState<Session | null>(null);
-  const [entries, setEntries] = useState<Entry[]>([]);
+
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  if (!session) {
+    return (
+      <main className="pixel-bg min-h-screen flex items-center justify-center p-6">
+        <LoginScreen />
+      </main>
+    );
+  }
+
+  if (!isAllowedEmail(session.user.email)) {
+    return (
+      <main className="pixel-bg min-h-screen flex items-center justify-center p-6">
+        <div className="card max-w-lg w-full p-8 text-center">
+          <h1 className="text-xl font-semibold text-zinc-800">
+            Access restricted
+          </h1>
+          <p className="mt-2 text-zinc-600 text-sm">
+            This diary is private for the two invited accounts.
+          </p>
+          <button className="btn btn-primary mt-5" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return <SignedInDiary key={session.user.id} session={session} />;
+}
+
+async function signOut() {
+  await supabase.auth.signOut();
+}
+
+function SignedInDiary({ session }: { session: Session }) {
   const [profilesById, setProfilesById] = useState<Record<string, Profile>>({});
   const [showProfile, setShowProfile] = useState(false);
   const [showAddMemory, setShowAddMemory] = useState(false);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [memoryDate, setMemoryDate] = useState(toLocalDateInputValue(new Date()));
-  const [loadingEntries, setLoadingEntries] = useState(true);
   const [savingEntry, setSavingEntry] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [draftActionLoading, setDraftActionLoading] = useState<string | null>(null);
@@ -237,6 +207,7 @@ export function DiaryApp() {
   const [draftActionError, setDraftActionError] = useState<string | null>(null);
   const originalPhotoEdit = useRef<{ paths: string[]; updatedAt?: string }>({ paths: [] });
   const [error, setError] = useState<string | null>(null);
+  const { entries, updateEntryPhotos, hasLoaded, loadingEntries, loadEntries } = useDiaryEntries(setError);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editContent, setEditContent] = useState("");
@@ -247,11 +218,6 @@ export function DiaryApp() {
   const isTodayPage = selectedBookDate === toLocalDateInputValue(new Date());
   const [showBlankDays, setShowBlankDays] = useState(true);
   const [mobileBookAuthor, setMobileBookAuthor] = useState<string | null>(null);
-  const [memorableDates, setMemorableDates] = useState(loadMemorableDates);
-  const [showMemorableDates, setShowMemorableDates] = useState(false);
-  const [newMemorableDate, setNewMemorableDate] = useState("");
-  const [memorableDatesError, setMemorableDatesError] = useState("");
-  const [selectedActivityYear, setActivityYear] = useState(() => new Date().getFullYear());
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<"all" | "me" | string>("all");
   const [exporting, setExporting] = useState<boolean>(false);
@@ -261,9 +227,8 @@ export function DiaryApp() {
   const bookHeadingRef = useRef<HTMLDivElement | null>(null);
   const writeMemoryButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const userEmail = session?.user?.email ?? null;
-  const userId = session?.user?.id ?? null;
-  const blockedUser = session && !isAllowedEmail(userEmail);
+  const userEmail = session.user.email;
+  const userId = session.user.id;
 
   const currentProfile = userId ? profilesById[userId] : undefined;
   const welcomeName = diaryDisplayName(currentProfile?.nickname || displayNameFromEmail(userEmail));
@@ -307,44 +272,13 @@ export function DiaryApp() {
     }
   }
 
-  const loadEntries = useCallback(async (quiet = false) => {
-    if (!quiet) {
-      setLoadingEntries(true);
-      setError(null);
-    }
-    const allEntries: Entry[] = [];
-    const pageSize = 500;
-    let total: number | null = null;
-    while (total === null || allEntries.length < total) {
-      const offset = allEntries.length;
-      const { data, count, error: fetchError } = await supabase
-        .from("entries")
-        .select("*", offset === 0 ? { count: "exact" } : undefined)
-        .order("memory_date", { ascending: false })
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .range(offset, offset + pageSize - 1);
-
-      if (fetchError) {
-        if (quiet) return;
-        setError(fetchError.message);
-        setLoadingEntries(false);
-        return;
-      }
-      const page = (data as Entry[]) ?? [];
-      if (count !== null) total = count;
-      allEntries.push(...page);
-      if (!page.length || (total === null && page.length < pageSize)) break;
-    }
-
-    setEntries(Array.from(new Map(allEntries.map((entry) => [entry.id, entry])).values()));
-    if (!quiet) setLoadingEntries(false);
-  }, []);
-
+  const profileRequest = useRef(0);
   const loadProfiles = useCallback(async () => {
+    const request = ++profileRequest.current;
     const { data, error: profilesError } = await supabase
       .from("profiles")
       .select("*");
+    if (request !== profileRequest.current) return;
     if (profilesError) {
       setError(profilesError.message);
       return;
@@ -356,12 +290,12 @@ export function DiaryApp() {
       return { ...profile, avatar_url: photo?.signedUrl ?? null };
     }));
     const nextMap = Object.fromEntries(profiles.map((profile) => [profile.user_id, profile]));
-    setProfilesById(nextMap);
+    if (request === profileRequest.current) setProfilesById(nextMap);
   }, []);
 
   async function addMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session?.user?.id || savingEntry) return;
+    if (savingEntry) return;
     const action = getSubmitAction(event);
     if (!title.trim() || !content.trim()) return;
 
@@ -401,20 +335,8 @@ export function DiaryApp() {
     }
   }
 
-  async function signOut() {
-    await supabase.auth.signOut();
-    setSession(null);
-    setEntries([]);
-    setProfilesById({});
-    setShowProfile(false);
-    setShowAddMemory(false);
-    setAddPhotoFiles([]);
-    setAddSaveError(null);
-    cancelEdit();
-  }
-
   async function appendEntryPhotos(entry: Entry, files: File[]) {
-    const authorId = session?.user.id;
+    const authorId = session.user.id;
     if (!authorId || entry.author_id !== authorId) throw new Error("Only the author can add photos.");
 
     const originalPaths = entry.photo_paths ?? [];
@@ -434,7 +356,7 @@ export function DiaryApp() {
         await loadEntries(true);
         throw new Error("The memory changed while photos were uploading. Choose the photos again.");
       }
-      setEntries((current) => current.map((item) => item.id === entry.id ? { ...item, ...updated } : item));
+      updateEntryPhotos(entry.id, updated);
     } catch (err) {
       await removeUnusedPhotos(uploaded);
       throw err;
@@ -468,7 +390,7 @@ export function DiaryApp() {
 
   async function saveEdit(event: FormEvent<HTMLFormElement>, entryId: string) {
     event.preventDefault();
-    if (!session?.user?.id || savingEdit) return;
+    if (savingEdit) return;
     const action = getSubmitAction(event);
     if (!editTitle.trim() || !editContent.trim() || !editMemoryDate) return;
 
@@ -516,7 +438,7 @@ export function DiaryApp() {
   }
 
   async function publishDraft(entryId: string) {
-    if (!session?.user?.id || savingEdit) return;
+    if (savingEdit) return;
     try {
       setSavingEdit(true);
       setDraftActionLoading(`publish:${entryId}`);
@@ -540,7 +462,7 @@ export function DiaryApp() {
   }
 
   async function publishAllDrafts() {
-    if (!session?.user?.id || savingEdit || editingEntryId || !filteredDrafts.length) return;
+    if (savingEdit || editingEntryId || !filteredDrafts.length) return;
     const count = filteredDrafts.length;
     if (!window.confirm(`Publish all ${count} shown ${count === 1 ? "draft" : "drafts"}? They will be visible to both diary authors.`)) return;
 
@@ -635,53 +557,14 @@ export function DiaryApp() {
       setSelectedBookDate(sharedDate);
       setBookOpen(true);
     }
+    void loadProfiles();
+  }, [loadProfiles]);
 
-    supabase.auth.getSession().then(({ data }) => {
-      const nextSession = data.session;
-      setSession(nextSession);
-
-      if (nextSession && isAllowedEmail(nextSession.user.email)) {
-        loadProfiles();
-        loadEntries();
-      } else {
-        setLoadingEntries(false);
-      }
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-
-      if (nextSession && isAllowedEmail(nextSession.user.email)) {
-        loadProfiles();
-        loadEntries();
-      } else {
-        setEntries([]);
-        setProfilesById({});
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [loadEntries, loadProfiles]);
+  // Refresh private avatar URLs before their one-hour expiry.
+  useVisibleRefresh(loadProfiles, 50 * 60_000);
 
   useEffect(() => {
-    if (!userId || blockedUser) return;
-    function refreshUpdates() {
-      if (document.visibilityState === "visible") void loadEntries(true);
-    }
-    const timer = window.setInterval(refreshUpdates, 30_000);
-    window.addEventListener("focus", refreshUpdates);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshUpdates);
-    };
-  }, [blockedUser, loadEntries, userId]);
-
-  useEffect(() => {
-    if (addMemoryTextareaRef.current) {
-      autoResizeTextarea(addMemoryTextareaRef.current);
-    }
+    if (addMemoryTextareaRef.current) autoResizeTextarea(addMemoryTextareaRef.current);
   }, [content, showAddMemory]);
 
   useEffect(() => {
@@ -781,66 +664,26 @@ export function DiaryApp() {
     const ids = Array.from(new Set([
       ...(userId ? [userId] : []),
       ...Object.keys(profilesById),
-      ...entries.filter((entry) => !entry.is_draft).map((entry) => entry.author_id),
+      ...statistics.authorNames.keys(),
     ]));
     while (ids.length < 2) ids.push(`partner-page-${ids.length}`);
     return ids.slice(0, 2);
-  }, [entries, profilesById, userId]);
+  }, [statistics, profilesById, userId]);
 
   const activeBookAuthor = mobileBookAuthor && bookAuthors.includes(mobileBookAuthor)
     ? mobileBookAuthor
     : bookAuthors[0];
 
   // The phone tabs start with the signed-in author. The spread and heatmap start with Bill.
-  const authorsInSpreadOrder = userEmail?.toLowerCase().startsWith("cathy326717@")
-    ? [...bookAuthors].reverse()
-    : bookAuthors;
-  const [, cathyId] = authorsInSpreadOrder;
-  const { authorsByDate, activityYears } = useMemo(() => {
-    const authorsByDate = new Map<string, Set<string>>();
-    const years = new Set([new Date().getFullYear(), ...Array.from(memorableDates, (date) => Number(date.slice(0, 4)))]);
-    for (const entry of entries) {
-      if (entry.is_draft) continue;
-      const authors = authorsByDate.get(entry.memory_date) ?? new Set<string>();
-      authors.add(entry.author_id);
-      authorsByDate.set(entry.memory_date, authors);
-      years.add(Number(entry.memory_date.slice(0, 4)));
-    }
-    return { authorsByDate, activityYears: [...years].sort((a, b) => b - a) };
-  }, [entries, memorableDates]);
-  const activityYear = activityYears.includes(selectedActivityYear) ? selectedActivityYear : activityYears[0];
-  const activityYearIndex = activityYears.indexOf(activityYear);
-  const olderActivityYear = activityYears[activityYearIndex + 1];
-  const newerActivityYear = activityYears[activityYearIndex - 1];
+  const authorsInSpreadOrder = useMemo(() =>
+    userEmail?.toLowerCase().startsWith("cathy326717@") ? [...bookAuthors].reverse() : bookAuthors,
+  [bookAuthors, userEmail]);
+  const authorList = useMemo(() => authorsInSpreadOrder.map((id) => ({
+    id, name: authorDisplayName(id, userId, welcomeName, profilesById, entries),
+  })), [authorsInSpreadOrder, userId, welcomeName, profilesById, entries]);
+  const { authorsByDate } = statistics;
 
-  const activityWeeks = useMemo(() => {
-    const day = new Date(activityYear, 0, 1, 12);
-    day.setDate(day.getDate() - day.getDay());
-    const weeks: (string | null)[][] = [];
-    while (day.getFullYear() <= activityYear) {
-      const week = [];
-      for (let weekday = 0; weekday < 7; weekday += 1) {
-        week.push(day.getFullYear() === activityYear ? toLocalDateInputValue(day) : null);
-        day.setDate(day.getDate() + 1);
-      }
-      weeks.push(week);
-    }
-    return weeks;
-  }, [activityYear]);
-
-  function saveMemorableDates(dates: string[]) {
-    try {
-      localStorage.setItem(memorableDatesKey, JSON.stringify(dates));
-      setMemorableDates(dates);
-      setMemorableDatesError("");
-      return true;
-    } catch {
-      setMemorableDatesError("This browser could not save your special dates.");
-      return false;
-    }
-  }
-
-  function openActivityDate(date: string, hasOwnMemory: boolean, fromKeyboard: boolean) {
+  const openActivityDate = useCallback((date: string, hasOwnMemory: boolean, fromKeyboard: boolean) => {
     setSearchQuery("");
     setAuthorFilter("all");
     if (!authorsByDate.has(date)) setShowBlankDays(true);
@@ -853,7 +696,17 @@ export function DiaryApp() {
       target?.scrollIntoView({ block: writeButton ? "center" : "start" });
       if (!writeButton || fromKeyboard) target?.focus({ preventScroll: true });
     });
-  }
+  }, [authorsByDate, userId]);
+
+  const openMemory = useCallback((entry: Entry) => {
+    openActivityDate(entry.memory_date, true, true);
+    setMobileBookAuthor(entry.author_id);
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(`diary-memory-${entry.id}`);
+      target?.scrollIntoView({ block: "start" });
+      target?.focus({ preventScroll: true });
+    });
+  }, [openActivityDate]);
 
   function openRandomMemory() {
     const dates = [...authorsByDate.keys()].filter((date) => date !== selectedBookDate && date <= toLocalDateInputValue(new Date()));
@@ -985,32 +838,6 @@ export function DiaryApp() {
     }
   }
 
-  if (!session) {
-    return (
-      <main className="pixel-bg min-h-screen flex items-center justify-center p-6">
-        <LoginScreen onSuccess={loadEntries} />
-      </main>
-    );
-  }
-
-  if (blockedUser) {
-    return (
-      <main className="pixel-bg min-h-screen flex items-center justify-center p-6">
-        <div className="card max-w-lg w-full p-8 text-center">
-          <h1 className="text-xl font-semibold text-zinc-800">
-            Access restricted
-          </h1>
-          <p className="mt-2 text-zinc-600 text-sm">
-            This diary is private for the two invited accounts.
-          </p>
-          <button className="btn btn-primary mt-5" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      </main>
-    );
-  }
-
   return (
     <main className="pixel-bg min-h-screen p-5 md:p-10">
       <section className="max-w-4xl lg:max-w-6xl mx-auto diary-layout">
@@ -1036,7 +863,7 @@ export function DiaryApp() {
               disabled={![...authorsByDate.keys()].some((date) => date !== selectedBookDate && date <= toLocalDateInputValue(new Date()))}>
               Random memory
             </button>
-          {userId && <DiaryInbox key={userId} userId={userId} entries={entries} ready={!loadingEntries && !error} onOpenDay={(date, authorId) => {
+          {hasLoaded && <DiaryInbox userId={userId} entries={entries} onOpenDay={(date, authorId) => {
             openActivityDate(date, true, false);
             setMobileBookAuthor(authorId);
           }} />}
@@ -1045,6 +872,7 @@ export function DiaryApp() {
         {showProfile && userId && (
           <DiaryProfileEditor key={userId} userId={userId} name={welcomeName} avatar={welcomeAvatar} profile={currentProfile}
             onSave={(profile) => {
+              profileRequest.current++;
               setProfilesById((current) => ({ ...current, [profile.user_id]: profile }));
               setShowProfile(false);
             }}
@@ -1195,91 +1023,8 @@ export function DiaryApp() {
               </div>
             </div>
           )}
-          {!loadingEntries && (
-            <section className="diary-activity" aria-labelledby="diary-activity-title">
-              <div className="diary-activity-header">
-                <h3 id="diary-activity-title">Writing activity</h3>
-                <div className="diary-activity-year-controls" role="group" aria-label="Choose activity year">
-                  <button
-                    type="button"
-                    className="btn btn-soft diary-activity-year-button"
-                    aria-label={olderActivityYear ? `Show ${olderActivityYear} activity` : "No older activity"}
-                    title={olderActivityYear ? `Older year: ${olderActivityYear}` : "No older activity"}
-                    onClick={() => olderActivityYear && setActivityYear(olderActivityYear)}
-                    disabled={!olderActivityYear}
-                  >
-                    ‹
-                  </button>
-                  <strong className="diary-activity-year" aria-live="polite">{activityYear}</strong>
-                  <button
-                    type="button"
-                    className="btn btn-soft diary-activity-year-button"
-                    aria-label={newerActivityYear ? `Show ${newerActivityYear} activity` : "No newer activity"}
-                    title={newerActivityYear ? `Newer year: ${newerActivityYear}` : "No newer activity"}
-                    onClick={() => newerActivityYear && setActivityYear(newerActivityYear)}
-                    disabled={!newerActivityYear}
-                  >
-                    ›
-                  </button>
-                  <button type="button" className="btn btn-soft diary-activity-year-button" aria-label="Configure special dates" title="Configure special dates" aria-expanded={showMemorableDates} aria-controls={showMemorableDates ? "diary-special-dates" : undefined} onClick={() => setShowMemorableDates((open) => !open)}>
-                    <ActivityHeart />
-                  </button>
-                </div>
-              </div>
-              {showMemorableDates && (
-                <div id="diary-special-dates" className="diary-special-dates">
-                  <form onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!newMemorableDate || memorableDates.includes(newMemorableDate)) return;
-                    if (saveMemorableDates([...memorableDates, newMemorableDate].sort())) {
-                      setActivityYear(Number(newMemorableDate.slice(0, 4)));
-                      setNewMemorableDate("");
-                    }
-                  }}>
-                    <input className="input diary-control" type="date" min="0001-01-01" max="9999-12-31" aria-label="Special date" value={newMemorableDate} onChange={(event) => setNewMemorableDate(event.target.value)} required />
-                    <button type="submit" className="btn btn-soft" disabled={!newMemorableDate || memorableDates.includes(newMemorableDate)}>Add date</button>
-                  </form>
-                  <ul>
-                    {memorableDates.map((date) => (
-                      <li key={date}>
-                        <span>{formatPrettyDate(date)}</span>
-                        <button type="button" className="btn btn-soft" aria-label={`Remove ${formatPrettyDate(date)}`} onClick={() => saveMemorableDates(memorableDates.filter((item) => item !== date))}>Remove</button>
-                      </li>
-                    ))}
-                  </ul>
-                  {memorableDatesError && <p role="alert">{memorableDatesError}</p>}
-                </div>
-              )}
-              <div className="diary-activity-scroll">
-                <div className="diary-activity-grid">
-                  {activityWeeks.map((week, index) => {
-                    const firstOfMonth = week.find((date) => date?.endsWith("-01"));
-                    return <div className="diary-activity-week" key={index}>
-                      <span className="diary-activity-month">{firstOfMonth && activityMonthFormat.format(parseDateOnlyAsLocal(firstOfMonth))}</span>
-                      {week.map((date, weekday) => {
-                        if (!date) return <span key={weekday} />;
-                        const authors = authorsByDate.get(date);
-                        const who = authors?.size === 2 ? "both" : authors?.has(authorsInSpreadOrder[0]) ? "first" : authors?.has(cathyId) ? "second" : "none";
-                        const hasOwnMemory = Boolean(userId && authors?.has(userId));
-                        const names = authors ? [...authors].map((id) => authorDisplayName(id, userId, welcomeName, profilesById, entries)).join(" and ") : "No memories";
-                        const isMemorable = memorableDates.includes(date);
-                        const label = `${activityDayFormat.format(parseDateOnlyAsLocal(date))}. ${isMemorable ? "Memorable day. " : ""}${names}. ${hasOwnMemory ? "Read memories" : "Open diary page"}`;
-                        return <a key={date} href={hasOwnMemory ? "#diary-reading" : "#diary-write-memory"} className="diary-activity-day" data-authors={isMemorable ? undefined : who} data-memorable={isMemorable ? "true" : undefined} aria-label={label} title={label} onClick={(event) => {
-                          event.preventDefault();
-                          openActivityDate(date, hasOwnMemory, event.detail === 0);
-                        }}>{isMemorable && <ActivityHeart />}</a>;
-                      })}
-                    </div>;
-                  })}
-                </div>
-              </div>
-              <div className="diary-activity-legend">
-                <span><i data-authors="none" /> Neither</span>
-                {authorsInSpreadOrder.map((id, index) => <span key={id}><i data-authors={index === 0 ? "first" : "second"} /> {authorDisplayName(id, userId, welcomeName, profilesById, entries)}</span>)}
-                <span><i data-authors="both" /> Both</span>
-                <span><ActivityHeart /> Memorable day</span>
-              </div>
-            </section>
+          {hasLoaded && (
+            <DiaryActivity authorsByDate={authorsByDate} authorList={authorList} userId={userId} openActivityDate={openActivityDate} />
           )}
         </section>
 
@@ -1424,16 +1169,8 @@ export function DiaryApp() {
           </section>
         ) : null}
 
-        {!loadingEntries && (entries.length > 0 || !error) && (
-          <DiaryStatistics stats={statistics} authors={authorsInSpreadOrder.map((id) => ({ id, name: authorDisplayName(id, userId, welcomeName, profilesById, entries) }))} onOpenMemory={(entry) => {
-            openActivityDate(entry.memory_date, true, true);
-            setMobileBookAuthor(entry.author_id);
-            window.requestAnimationFrame(() => {
-              const target = document.getElementById(`diary-memory-${entry.id}`);
-              target?.scrollIntoView({ block: "start" });
-              target?.focus({ preventScroll: true });
-            });
-          }} />
+        {hasLoaded && (
+          <DiaryStatistics stats={statistics} authors={authorList} onOpenMemory={openMemory} />
         )}
       </section>
     </main>

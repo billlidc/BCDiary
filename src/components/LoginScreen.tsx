@@ -4,11 +4,7 @@ import { FormEvent, useMemo, useState } from "react";
 import { isAllowedEmail } from "@/lib/auth";
 import { supabase } from "@/lib/supabaseClient";
 
-type LoginScreenProps = {
-  onSuccess: () => void;
-};
-
-export function LoginScreen({ onSuccess }: LoginScreenProps) {
+export function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -48,7 +44,6 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         if (signUpError) throw signUpError;
       }
 
-      onSuccess();
     } catch (err) {
       const message =
         err instanceof Error
