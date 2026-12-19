@@ -280,11 +280,37 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
 
   const selectedHighlights = selectionMenu ? ownHighlightsForSelection(selectionMenu.selection) : [];
   const notes = comments.filter((comment) => comment.annotation?.kind !== "highlight");
+  const noteGroups = new Map<string, { quote?: string; comments: Comment[] }>();
+  for (const comment of notes) {
+    const annotation = comment.annotation;
+    const range = annotation ? annotationRange(entry[annotation.field], annotation) : null;
+    const key = annotation
+      ? JSON.stringify([annotation.field, range?.start ?? annotation.start, range?.end ?? annotation.end, annotation.quote])
+      : comment.id;
+    const group = noteGroups.get(key) ?? { quote: annotation?.quote, comments: [] };
+    group.comments.push(comment);
+    noteGroups.set(key, group);
+  }
   const passageAnnotations = commentSelection ? comments.filter((comment) => {
     if (comment.annotation?.field !== commentSelection.field) return false;
     const range = annotationRange(entry[commentSelection.field], comment.annotation);
     return range && range.start < commentSelection.end && range.end > commentSelection.start;
   }) : [];
+
+  function renderNote(comment: Comment) {
+    return (
+      <li key={comment.id}>
+        <span className="diary-author-name">{diaryDisplayName(comment.author_name)}</span>{" "}
+        <time className="diary-timestamp" dateTime={comment.created_at}>{formatCommentTime(comment.created_at)}</time>
+        {comment.user_id === userId && (
+          <button type="button" className="diary-comment-delete" onClick={() => deleteComments([comment])} disabled={busy}>
+            {deletingCommentId === comment.id ? "Deleting..." : "Delete comment"}
+          </button>
+        )}
+        <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
+      </li>
+    );
+  }
 
   return (
     <>
@@ -341,19 +367,12 @@ export function EntryInteractions({ entry, userId, displayName, searchPattern, c
           <h5 className="diary-comments-heading">Comments</h5>
           {notes.length > 0 && (
             <ul className="space-y-2">
-              {notes.map((comment) => (
-                <li key={comment.id}>
-                  <span className="diary-author-name">{diaryDisplayName(comment.author_name)}</span>{" "}
-                  <time className="diary-timestamp" dateTime={comment.created_at}>{formatCommentTime(comment.created_at)}</time>
-                  {comment.user_id === userId && (
-                    <button type="button" className="diary-comment-delete" onClick={() => deleteComments([comment])} disabled={busy}>
-                      {deletingCommentId === comment.id ? "Deleting..." : "Delete comment"}
-                    </button>
-                  )}
-                  {comment.annotation && <blockquote className="diary-comment-quote">{comment.annotation.quote}</blockquote>}
-                  <p className="diary-content-text diary-comment-text whitespace-pre-wrap">{comment.content}</p>
+              {Array.from(noteGroups, ([key, group]) => group.quote ? (
+                <li key={key} className="diary-comment-thread">
+                  <blockquote className="diary-comment-quote">{group.quote}</blockquote>
+                  <ul className="space-y-2">{group.comments.map(renderNote)}</ul>
                 </li>
-              ))}
+              ) : renderNote(group.comments[0]))}
             </ul>
           )}
           <form onSubmit={addComment} className="diary-note-form">
